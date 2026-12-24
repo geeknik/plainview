@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Plainview local smoke fixture</title>
+</head>
+<body>
+  <h1>Plainview local smoke fixture</h1>
+  <p>All values on this page are synthetic and restricted to this local test.</p>
+  <form action="/plainview-submit" method="get">
+    <label for="fixture-field">Fixture field</label>
+    <input id="fixture-field" name="plainview_fixture_field">
+    <button type="submit">Submit</button>
+  </form>
+  <script>
+    const sampleEndpoint = "/plainview-api?plainview_fixture_param=demo";
+    const sampleKey = "AKIA0000000000000000";
+  </script>
+</body>
+</html>
