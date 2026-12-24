@@ -1,0 +1,7 @@
+# Popup search benchmark ledger
+
+- H1: Selecting direct result children will reduce the median search handler time by at least 15% against the current selector based handler in Firefox Nightly at both 100 and 5,000 rows.
+- Domain: synthetic, local result rows; eight fixed queries repeated four times in each fresh browser process. Both implementations receive the same DOM, query order, and independent visible row verification.
+- Falsifier: any mismatched visible row, an incomplete run, or less than 15% improvement at either row count. A result with unstable process timing has no winner.
+- Evidence: a frozen manifest, three fresh Firefox processes per implementation and row count, exact per-query visible indexes, search and verification times, and process timing. These measurements cover popup filtering only; they do not measure scanning, storage, or live page behavior.
+- Pilot runs validate the harness and are not selection evidence.
