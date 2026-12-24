@@ -1,0 +1,27 @@
+{
+  "manifest_sha256": "c3ec35370b4028b1af0ece27886f7db61a215501cbbba24301a7a167c3a46b26",
+  "trials_sha256": "c44a551020757a3b42c4d553acbafc3db8a0679b060f117c1922bc75cd027c6b",
+  "medians": {
+    "100": {
+      "baseline": {
+        "warmMs": 0.9400000000000261,
+        "coldMs": 0.45999999999997954
+      },
+      "candidate": {
+        "warmMs": 0.9000000000001478,
+        "coldMs": 0.4399999999999977
+      }
+    },
+    "5000": {
+      "baseline": {
+        "warmMs": 41.2999999999999,
+        "coldMs": 1.7999999999999545
+      },
+      "candidate": {
+        "warmMs": 38.87999999999988,
+        "coldMs": 1.6399999999999864
+      }
+    }
+  },
+  "winner": "none"
+}
