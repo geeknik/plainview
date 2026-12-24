@@ -6,7 +6,7 @@
     { "AWS API Key": "AKIA[0-9A-Z]{16}" },
     { "Facebook Access Token": "EAACEdEose0cBA[0-9A-Za-z]+" },
     { "Facebook OAuth": "[f|F][a|A][c|C][e|E][b|B][o|O][o|O][k|K].*['|\"][0-9a-f]{32}['|\"]" },
-    { "Generic API Key": "[a|A][p|P][i|I][_]?[k|K][e|E][y|Y].*['|\"][0-9a-zA-Z]{32},45}['|\"]" },
+    { "Generic API Key": "[aA][pP][iI]_?[kK][eE][yY].{0,40}?['\"][0-9a-zA-Z]{32,45}['\"]" },
     { "Google API Key": "AIza[0-9A-Za-z\\-_]{35}" },
     { "Google User Content API Key": "[0-9]+-[0-9A-Za-z_]{32}\\.apps\\.googleusercontent\\.com" },
     { "Google OAuth Access Token": "ya29\\.[0-9A-Za-z\\-_]+" },
@@ -15,7 +15,7 @@
     { "Stripe API Key": "sk_live_[0-9a-zA-Z]{24}" },
     { "Stripe Restricted API Key": "rk_live_[0-9a-zA-Z]{24}" },
     { "Twitter Access Token": "[t|T][w|W][i|I][t|T][t|T][e|E][r|R].*[1-9][0-9]+-[0-9a-zA-Z]{40}" },
-    { "Twitter OAuth": "[t|T][w|W][i|I][t|T][t|T][e|E][r|R].*['|\"][0-9a-zA-Z]{35},44}['|\"]" }
+    { "Twitter OAuth": "[tT][wW][iI][tT]{2}[eE][rR].{0,40}?['\"][0-9a-zA-Z]{35,44}['\"]" }
   ]
   const baseUrl = extractDomain(window.location.origin)
   const pageContent = document.documentElement.outerHTML;

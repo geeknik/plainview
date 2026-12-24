@@ -84,3 +84,29 @@ test('endpoints that name their own host are not attached to the page origin', a
   assert.deepEqual(await scanEndpoints('https://example.test:8443/', 'https://api.test/v1'), ['https://api.test/v1']);
   assert.deepEqual(await scanEndpoints('https://example.test:8443/', '"//"'), ['https://example.test:8443']);
 });
+
+for (const { name, label, min, max } of [
+  { name: 'Generic API Key', label: 'api_key', min: 32, max: 45 },
+  { name: 'Twitter OAuth', label: 'twitter_secret', min: 35, max: 44 },
+]) {
+  const scan = async html => (await runScanner('secrets_finder.js', { url: 'https://example.test/', html }))
+    .data.filter(result => result.name === name).map(({ secret }) => secret);
+  const assignment = (length, char = 'a') => `${label} = "${char.repeat(length)}"`;
+
+  test(`${name} matches only quoted values of a valid length`, async () => {
+    for (const length of [min, max]) {
+      const [match, ...rest] = await scan(assignment(length));
+      assert.ok(match?.endsWith(`"${'a'.repeat(length)}"`), `length ${length}`);
+      assert.deepEqual(rest, []);
+    }
+    for (const length of [min - 1, max + 1]) assert.deepEqual(await scan(assignment(length)), []);
+    assert.equal((await scan(`"${label.toUpperCase()}":'${'a'.repeat(min)}'`)).length, 1);
+  });
+
+  test(`${name} matches stay short on minified code`, async () => {
+    const value = `"${'b'.repeat(min)}"`;
+    assert.deepEqual(await scan(`${label};${'x'.repeat(500)}${value}`), []);
+    const matches = await scan(`${assignment(min)};${assignment(min, 'b')}`);
+    assert.deepEqual(matches, [assignment(min), assignment(min, 'b')]);
+  });
+}
