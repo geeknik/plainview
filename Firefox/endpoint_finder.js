@@ -1,9 +1,8 @@
-(async function () {
-
-  let paramNames = new Set;
-  let pathResults = new Set;
-
-  const { sources } = await globalThis.plainviewPage;
+// Finds endpoints and parameter names in text that has already been loaded.
+// Each source is { source, text, base }: where it came from, its content, and what its paths are relative to.
+function findEndpoints({ sources, documents }, stored) {
+  const endpoints = collectResults(stored.endpoints, ({ endpoint }) => endpoint.replace(/^https?:\/\//i, ''));
+  const params = collectResults(stored.params, ({ param }) => param);
 
   // Quoted full URLs, rooted paths, and common relative API paths. The length limit
   // keeps embedded data such as base64 images out of the results.
@@ -14,88 +13,59 @@
     String.raw`(?:api|rest|graphql|ajax|rpc|oauth2?|v\d{1,2})/${pathChar}{1,2047}`,
   ].join('|') + String.raw`)(?=\1)`, 'gi');
   const xmlNamespaceRegex = /^http:\/\/www\.w3\.org\//i;
+  const isDocument = new Set(documents.map(({ source }) => source));
 
-  const baseUrl = extractDomain(window.location.origin)
-  const nodeModulesRegex = /node_modules/;
-
-  await getDomainData(baseUrl);
-  const knownEndpoints = new Set(Array.from(pathResults, result => removeHttpOrHttps(result.endpoint)));
-
-  function addPath(path, source) {
-    let absoluteUrl = toAbsoluteUrl(path);
-    getUrlParams(absoluteUrl)
-    absoluteUrl = deleteTrailingSlashes(absoluteUrl)
-    const key = removeHttpOrHttps(absoluteUrl);
-    if (!nodeModulesRegex.test(absoluteUrl) && !knownEndpoints.has(key)) {
-      knownEndpoints.add(key);
-      pathResults.add({ endpoint: absoluteUrl, source: source });
-    }
-  }
-
-  // Resolve as the page would. Joining text, unlike new URL(), keeps templates such as ${id} readable.
-  function toAbsoluteUrl(path) {
-    if (/^https?:/i.test(path)) return path;
-    const base = new URL(document.baseURI);
-    if (path.startsWith('//')) return base.protocol + path;
-    return path.startsWith('/') ? base.origin + path : new URL('.', base).href + path;
-  }
-
-  function removeHttpOrHttps(inputString) {
-    return inputString.replace(/^https?:\/\//i, "");
-  }
-
-  for (const { source, text } of sources) {
+  for (const { source, text, base } of sources) {
+    const baseUrl = new URL(base);
     // JSON often escapes slashes and ampersands inside strings.
     const content = text.replace(/\\\/|\\u0026/g, escape => escape === '\\/' ? '/' : '&');
     for (const [path] of content.matchAll(endpointRegex)) {
-      if ((source === 'HTML' || path !== '/') && !xmlNamespaceRegex.test(path)) addPath(path, source);
+      if ((path === '/' && !isDocument.has(source)) || xmlNamespaceRegex.test(path)) continue;
+      const url = toAbsoluteUrl(path, baseUrl);
+      addUrlParams(url, source);
+      if (!/node_modules/.test(url)) endpoints.add({ endpoint: url.replace(/[\/?.]+$/, ''), source });
     }
   }
 
-  for (const field of document.querySelectorAll('input, select, textarea, button')) {
-    const name = field.getAttribute('name');
-    if (name && field.type !== 'submit') paramNames.add(name);
+  for (const { url, fields, source } of documents) {
+    fields.forEach(param => params.add({ param, source: `Form field in ${source}` }));
+    addUrlParams(url, 'Page address');
   }
 
-  function getUrlParams(url) {
+  function addUrlParams(url, source) {
     for (const [, name] of url.matchAll(/[?&]([^=&#?]+)(?:=[^&#]*)?/g)) {
       // Skip pieces of template code such as ${key}.
-      if (!/[{}()|]/.test(name)) paramNames.add(decodeParam(name));
+      if (!/[{}()|]/.test(name)) params.add({ param: decodeParam(name), source });
     }
   }
 
-  function decodeParam(name) {
-    try {
-      return decodeURIComponent(name);
-    } catch {
-      return name;
-    }
-  }
-
-  async function getDomainData(domain) {
-    try {
-      let result = await browser.storage.local.get(domain);
-      pathResults = new Set(result[domain]?.endpoints || []);
-      paramNames = new Set(result[domain]?.params || []);
-    } catch (error) {
-      console.error("Failed to retrieve domain data: ", error);
-    }
-  }
-
-  getUrlParams(window.location.href);
-  browser.runtime.sendMessage({ action: "returnResults", data: Array.from(pathResults), params: Array.from(paramNames) });
-})();
-
-function deleteTrailingSlashes(url) {
-  return url.replace(/[\/?.]+$/, '');
+  return { endpoints: endpoints.list(), params: params.list() };
 }
 
-function extractDomain(url) {
+// Resolve as the page would. Joining text, unlike new URL(), keeps templates such as ${id} readable.
+function toAbsoluteUrl(path, base) {
+  if (/^https?:/i.test(path)) return path;
+  if (path.startsWith('//')) return base.protocol + path;
+  return path.startsWith('/') ? base.origin + path : new URL('.', base).href + path;
+}
+
+function decodeParam(name) {
   try {
-    const parsedUrl = new URL(url);
-    return parsedUrl.hostname;
-  } catch (error) {
-    console.error('Error parsing URL:', error);
-    return null;
+    return decodeURIComponent(name);
+  } catch {
+    return name;
   }
+}
+
+// Keeps the first result for each key, and fills in the source of results saved before sources were recorded.
+function collectResults(stored, keyOf) {
+  const results = new Map();
+  function add(result) {
+    const key = keyOf(result);
+    const known = results.get(key);
+    if (!known) results.set(key, { ...result });
+    else if (!known.source && result.source) known.source = result.source;
+  }
+  stored.forEach(add);
+  return { add, list: () => Array.from(results.values()) };
 }

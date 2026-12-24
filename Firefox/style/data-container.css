@@ -98,3 +98,9 @@
     text-align: center;
     font-weight: 600;
 }
+
+.result-source {
+    font-size: 11px;
+    color: #6c6c6c;
+    overflow-wrap: anywhere;
+}

@@ -26,8 +26,7 @@ async function withCurrentDomainData(callback) {
   try {
     const domain = await getCurrentDomain();
     if (!domain) return;
-    const result = await browser.storage.local.get([domain]);
-    const domainData = result[domain];
+    const domainData = await getDomainData(domain);
     if (domainData) await callback(domainData, domain);
   } catch (error) {
     console.error('Error using domain data: ', error);
@@ -38,11 +37,11 @@ async function withCurrentDomainData(callback) {
 function setupDomainSpecificListeners() {
   document.getElementById('copy-all').addEventListener('click', () => withCurrentDomainData(data => copyData(data.endpoints, e => e.endpoint)));
   document.getElementById('export-all').addEventListener('click', () => withCurrentDomainData(data => exportData(data.endpoints, ["Endpoint", "Source"], e => [e.endpoint, e.source])));
-  document.getElementById('export-all-secrets').addEventListener('click', () => withCurrentDomainData(data => exportData(data.secrets, ["Name", "Secret"], e => [e.name, e.secret])));
-  document.getElementById('copy-all-params').addEventListener('click', () => withCurrentDomainData(data => copyToClipboard((data.params || []).join('\n'))));
-  document.getElementById('copy-params-query').addEventListener('click', () => withCurrentDomainData(data => copyParamsAsQuery(data.params)));
+  document.getElementById('export-all-secrets').addEventListener('click', () => withCurrentDomainData(data => exportData(data.secrets, ["Name", "Secret", "Source"], e => [e.name, e.secret, e.source])));
+  document.getElementById('copy-all-params').addEventListener('click', () => withCurrentDomainData(data => copyData(data.params, e => e.param)));
+  document.getElementById('copy-params-query').addEventListener('click', () => withCurrentDomainData(data => copyParamsAsQuery(data.params.map(e => e.param))));
   document.getElementById('open-all-urls').addEventListener('click', () => withCurrentDomainData(data => openAllUrls(data.endpoints)));
-  document.getElementById('open-all-urls-query').addEventListener('click', () => withCurrentDomainData(data => openAllUrlsQuery(data.endpoints, data.params)));
+  document.getElementById('open-all-urls-query').addEventListener('click', () => withCurrentDomainData(data => openAllUrlsQuery(data.endpoints, data.params.map(e => e.param))));
   document.getElementById('download-all-data').addEventListener('click', () => withCurrentDomainData((data, domain) => downloadAllDataInXlsx(data, domain)));
 }
 
@@ -68,12 +67,12 @@ function downloadAllDataInXlsx(data, domainName) {
   }
 
   if (data.secrets && data.secrets.length > 0) {
-    let wsSecrets = XLSX.utils.json_to_sheet(data.secrets.map(({ name, secret }) => ({ name: fitCell(name), secret: fitCell(secret) })));
+    let wsSecrets = XLSX.utils.json_to_sheet(data.secrets.map(({ name, secret, source }) => ({ name: fitCell(name), secret: fitCell(secret), source: fitCell(source) })));
     XLSX.utils.book_append_sheet(workbook, wsSecrets, 'Secrets');
   }
 
   if (data.params && data.params.length > 0) {
-    let paramsFormatted = data.params.map(param => ({ Param: fitCell(param) }));
+    let paramsFormatted = data.params.map(({ param, source }) => ({ Param: fitCell(param), source: fitCell(source) }));
     let wsParams = XLSX.utils.json_to_sheet(paramsFormatted);
     XLSX.utils.book_append_sheet(workbook, wsParams, 'Params');
   }

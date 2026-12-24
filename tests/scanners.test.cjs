@@ -6,50 +6,45 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const KEY = 'AKIA0000000000000000';
-const settle = () => new Promise(resolve => setImmediate(resolve));
+const load = (context, ...files) => files.forEach(file =>
+  vm.runInContext(readFileSync(path.join(root, 'Firefox', file), 'utf8'), context));
+const plain = value => JSON.parse(JSON.stringify(value));
 
-// Loads a synthetic page, runs a content script on it, and returns the message it sends.
-// A script value may be text, { status, text }, or { hang: true } for one that never answers.
-async function runScanner(file, { url, html = '', stored, scripts = {}, fetched = [], fields = [], baseURI = url, missing = [] }) {
-  const location = new URL(url);
-  const messages = [];
+// Reads a synthetic document the way the extension does in each frame.
+function readPage({ url, html = '', fields = [], baseURI = url }) {
   const context = vm.createContext({
-    URL, console,
-    window: { location },
+    window: { location: new URL(url), length: 0 },
     document: {
       baseURI,
       documentElement: { outerHTML: html },
-      getElementsByTagName: () => Object.keys(scripts).map(src => ({ src })),
-      querySelectorAll: () => fields.map(field => ({ type: 'text', getAttribute: () => field.name, ...field })),
-    },
-    AbortSignal: {
-      timeout() {
-        const controller = new AbortController();
-        setTimeout(() => controller.abort(), 20);
-        return controller.signal;
-      },
-    },
-    fetch: (src, { signal } = {}) => new Promise((resolve, reject) => {
-      fetched.push(src);
-      const script = scripts[src];
-      if (script.hang) return signal.addEventListener('abort', () => reject(new Error('aborted')));
-      const status = script.status ?? 200;
-      resolve({ ok: status < 400, text: async () => script.text ?? script });
-    }),
-    browser: {
-      runtime: { sendMessage: message => messages.push(message) },
-      storage: { local: {
-        // Firefox always answers after the caller's synchronous code.
-        get: () => settle().then(() => (stored ? { [location.hostname]: stored } : {})),
-      } },
+      querySelectorAll: selector => (selector.startsWith('script') ? []
+        : fields.map(field => ({ type: 'text', getAttribute: () => field.name, ...field }))),
     },
   });
-  const load = name => vm.runInContext(readFileSync(path.join(root, 'Firefox', name), 'utf8'), context);
-  missing.push(...await load('page_source.js'));
-  for (const name of [file].flat()) await load(name);
-  assert.equal(messages.length, [file].flat().length);
-  return JSON.parse(JSON.stringify(messages.at(-1)));
+  return vm.runInContext(readFileSync(path.join(root, 'Firefox/page_source.js'), 'utf8'), context);
 }
+
+// Scans one document plus any scripts, given as { url: text }.
+function scan({ stored = {}, scripts = {}, ...page }) {
+  const context = vm.createContext({ URL });
+  load(context, 'endpoint_finder.js', 'secrets_finder.js');
+  const document = { ...readPage(page), source: 'HTML' };
+  const loaded = {
+    documents: [document],
+    sources: [{ source: 'HTML', text: document.html, base: document.base },
+      ...Object.entries(scripts).map(([source, text]) => ({ source, text, base: document.base }))],
+  };
+  const known = { endpoints: [], params: [], secrets: [], ...stored };
+  return plain({ ...context.findEndpoints(loaded, known), secrets: context.findSecrets(loaded, known) });
+}
+
+const withoutSource = results => results.map(({ source, ...result }) => result);
+const runScanner = async (file, page) => {
+  const { endpoints, params, secrets } = scan(page);
+  return file === 'endpoint_finder.js'
+    ? { data: endpoints, params: params.map(({ param }) => param) }
+    : { data: withoutSource(secrets) };
+};
 
 async function scanEndpoints(url, html) {
   const { data } = await runScanner('endpoint_finder.js', { url, html });
@@ -119,31 +114,6 @@ for (const { name, label, min, max } of [
     assert.deepEqual(matches, [assignment(min), assignment(min, 'b')]);
   });
 }
-
-test('both scanners share one fetch per script and skip error pages', async () => {
-  const fetched = [];
-  const missing = [];
-  const message = await runScanner(['endpoint_finder.js', 'secrets_finder.js'], {
-    url: 'https://example.test/', fetched, missing,
-    scripts: {
-      'https://example.test/app.js': `"${KEY}"`,
-      'https://example.test/gone.js': { status: 404, text: '"AKIA4444444444444444"' },
-    },
-  });
-  assert.deepEqual(fetched, ['https://example.test/app.js', 'https://example.test/gone.js']);
-  assert.deepEqual(message.data.map(({ secret }) => secret), [KEY]);
-  assert.deepEqual(missing, ['https://example.test/gone.js']);
-});
-
-test('a script that never answers does not block the other results', async () => {
-  const missing = [];
-  const { data } = await runScanner('endpoint_finder.js', {
-    url: 'https://example.test/', missing, html: '"/control"',
-    scripts: { 'https://example.test/hang.js': { hang: true }, 'https://example.test/app.js': '"/from-script"' },
-  });
-  assert.deepEqual(data.map(({ endpoint }) => endpoint), ['https://example.test/control', 'https://example.test/from-script']);
-  assert.deepEqual(missing, ['https://example.test/hang.js']);
-});
 
 test('malformed percent escapes in the page URL do not stop the scan', async () => {
   const message = await runScanner('endpoint_finder.js', { url: 'https://example.test/?%E0%A4%A=1&ok=2', html: '"/control"' });
@@ -269,4 +239,19 @@ test('secret scanning stays fast on repeated prefixes', async () => {
   const start = performance.now();
   await secretsIn(html);
   assert.ok(performance.now() - start < 3000);
+});
+
+test('results name their first source, and rescans fill in missing ones', () => {
+  const app = 'https://example.test/app.js';
+  const { endpoints, params, secrets } = scan({
+    url: `${ORIGIN}/?page=1`, html: '"/both" "/old"', fields: [{ name: 'field' }],
+    scripts: { [app]: `"/both" "/script?id=1" "${KEY}"` },
+    stored: { endpoints: [{ endpoint: `${ORIGIN}/old` }, { endpoint: `${ORIGIN}/gone`, source: 'x.js' }], params: [{ param: 'id' }] },
+  });
+  assert.deepEqual(endpoints, [
+    { endpoint: `${ORIGIN}/old`, source: 'HTML' }, { endpoint: `${ORIGIN}/gone`, source: 'x.js' },
+    { endpoint: `${ORIGIN}/both`, source: 'HTML' }, { endpoint: `${ORIGIN}/script?id=1`, source: app },
+  ]);
+  assert.deepEqual(params, [{ param: 'id', source: app }, { param: 'field', source: 'Form field in HTML' }, { param: 'page', source: 'Page address' }]);
+  assert.deepEqual(secrets, [{ name: 'AWS API Key', secret: KEY, source: app }]);
 });
