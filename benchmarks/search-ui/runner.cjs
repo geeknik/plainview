@@ -190,7 +190,7 @@ async function main() {
     assert.ok(sizes.includes(size));
     for (const engine of engines) {
       const row = await runTrial(firefox, engine, size, 15000);
-      process.stdout.write(JSON.stringify({ engine, coldMs: row.coldMs, warmMs: row.warmMs, checked: row.checked }) + '\n');
+      process.stdout.write(JSON.stringify({ engine, coldMs: row.coldMs, warmMs: row.warmMs, checked: row.checked, cpuSecondsAtReport: row.cpuSecondsAtReport, rssKiBAtReport: row.rssKiBAtReport }) + '\n');
     }
     return;
   }
@@ -212,6 +212,7 @@ async function main() {
   }
   assert.equal(mode, '--run');
   const output = path.join(root, manifest.output_dir);
+  fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.mkdirSync(output, { recursive: false });
   atomicJson(path.join(output, 'status.json'), { state: 'IN_PROGRESS' });
   const rows = [];
