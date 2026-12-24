@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "run_id": "20261224T093020Z",
+  "created_utc": "2026-12-24T09:30:20Z",
+  "definition_version": "search-ui-v1",
+  "hypothesis": "H1",
+  "source_commit": "965223bd5d24c6d91fed4b8942a7d783a355aa91",
+  "sources": {
+    "benchmarks/search-ui/runner.cjs": "682e32a422455f10fcc7f22a4ca0ad214ac1d48015de7374afea1276903768e2",
+    "benchmarks/search-ui/baseline.js": "a1e10dede1a8ef5d69981de98f0a29fa6182113d85dbbb9ff1891c6a0eca0b4d",
+    "benchmarks/search-ui/candidate.js": "febbe2d5cca58882a2e338c66242f34012458dbfb306dc0f32f96888f03318a0"
+  },
+  "node": "v26.14.0",
+  "firefox_bin": "/Applications/Firefox Nightly.app/Contents/MacOS/firefox",
+  "firefox_version": "Mozilla Firefox 164.0a1",
+  "engines": ["baseline", "candidate"],
+  "sizes": [100, 5000],
+  "queries": ["item-0", "alpha", "beta", "item-0001", "item-0499", "absent", "A", ""],
+  "rounds": 4,
+  "trials": 3,
+  "seed": 0,
+  "workers": 1,
+  "timeout_ms": 15000,
+  "resource_budget": {
+    "wall_seconds": 180,
+    "cpu_seconds": 180,
+    "memory_mib": 16384,
+    "output_kib": 2048
+  },
+  "exactness": "independent visible row check after every input; exact per-query index signatures across processes",
+  "interruption": "preserve IN_PROGRESS and use a new run ID",
+  "output_dir": "benchmarks/search-ui/runs/20261224T093020Z"
+}
