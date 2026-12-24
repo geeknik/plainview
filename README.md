@@ -4,6 +4,8 @@
 
 Plainview is a Firefox extension for reviewing endpoints, secret-like strings, and parameter names already present in a page's HTML or client-side scripts. It is a Firefox-only fork of [Teeto](https://github.com/dodir-sec/teeto), named for the plain view doctrine and the investigator's practice of noticing evidence left in the open.
 
+<img width="1344" height="756" alt="image_62c1c97d95ee4661" src="https://github.com/user-attachments/assets/ad5ac990-f2fd-4b31-af43-298733416402" />
+
 ## What it does
 
 - Scans the active HTTP or HTTPS page when you press **Scan Page**.
