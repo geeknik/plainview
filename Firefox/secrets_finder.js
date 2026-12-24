@@ -1,4 +1,4 @@
-(function () {
+(async function () {
   const scripts = document.getElementsByTagName("script");
   const secretsRegex = [
     { "Slack Token": "(xox[p|b|o|a]-[0-9]{12}-[0-9]{12}-[0-9]{12}-[a-z0-9]{32})" },
@@ -21,8 +21,9 @@
   const pageContent = document.documentElement.outerHTML;
   let secretsResults = new Set;
 
+  // Stored results replace the set, so load them before adding new matches.
+  await getDomainData(baseUrl);
 
-  getDomainData(baseUrl)
   function addSecret(secretToAdd) {
     if (!isExist(secretToAdd.secret)) {
       secretsResults.add({ name: secretToAdd.name, secret: secretToAdd.secret });
@@ -79,12 +80,12 @@
 
 
   async function getDomainData(domain) {
-    return new Promise(resolve => {
-      browser.storage.local.get([domain], result => {
-        secretsResults =  new Set(result[domain].secrets)
-        resolve(result[domain]);
-      });
-    });
+    try {
+      const result = await browser.storage.local.get(domain);
+      secretsResults = new Set(result[domain]?.secrets || []);
+    } catch (error) {
+      console.error("Failed to retrieve domain data: ", error);
+    }
   }
 
 })();

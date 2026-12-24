@@ -72,3 +72,13 @@ The popup completed its main controls on a local fixture. It stored two endpoint
 ## Limits and follow-up
 
 Only the local synthetic page was used. This run did not test real sites, malformed scanner inputs, Chrome, or interactive keyboard entry inside the toolbar popup. Browser console errors from the remote popup were not captured. The two scanner findings remain open; this run did not change scanner code.
+
+## Follow-up: 2026-12-24
+
+Both findings are fixed in the commit after `4d7445a`. They were rechecked in headless Firefox Nightly 164.0a1 with a temporary profile, using the toolbar popup and the same fixture on a random port.
+
+- **Issue 1 cause:** `secrets_finder.js` did not wait for its storage read. A trace showed one match after the page scan, then zero after the storage callback replaced the result set. It now loads stored results before scanning.
+- **Issue 2 cause:** `endpoint_finder.js` built links from the hostname used as the storage key. It now uses the page origin. Protocol-relative paths such as `//cdn.test/app.js` also keep their own host.
+- **Popup keyboard search:** Trusted synthesized key events in the embedded popup filtered the endpoint rows for `submit`; Backspace restored them. The search field was focused by script, not by a click.
+- **Rescan after a page change:** New endpoint, parameter, and secret values appeared. Earlier values stayed because results accumulate per hostname. Clear followed by a scan returned only the changed page's values.
+- **Regression tests:** `tests/scanners.test.cjs`

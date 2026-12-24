@@ -17,13 +17,19 @@
   await getDomainData(baseUrl);
 
   function addPath(path, source) {
-    let absoluteUrl = path.startsWith('/') ? baseUrl + path : path;
+    let absoluteUrl = toAbsoluteUrl(path);
     getUrlParams(absoluteUrl)
     absoluteUrl = deleteTrailingSlashes(absoluteUrl)
     const exists = Array.from(pathResults).some(result => removeHttpOrHttps(result.endpoint) === removeHttpOrHttps(absoluteUrl));
     if (!nodeModulesRegex.test(absoluteUrl) && !exists) {
-      pathResults.add({ endpoint: window.location.protocol+'//'+absoluteUrl, source: source });
+      pathResults.add({ endpoint: absoluteUrl, source: source });
     }
+  }
+
+  // Resolve against the origin, not baseUrl: the storage key has no port.
+  function toAbsoluteUrl(path) {
+    if (/^\/\/[^\/]/.test(path)) return window.location.protocol + path;
+    return path.startsWith('/') ? window.location.origin + path : path;
   }
 
   function removeHttpOrHttps(inputString) {
