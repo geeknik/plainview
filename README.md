@@ -13,7 +13,7 @@ Plainview is a Firefox extension for reviewing endpoints, secret-like strings, a
 - Keeps results in Firefox's local extension storage by **hostname**, so pages on the same host share results. Use **Clear** to remove the current host's data.
 - Lets you copy results or export CSV and XLSX files. Exports can contain full secret-like strings; handle them accordingly.
 
-Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The current scanner can miss data. It waits up to eight seconds for a page's scripts, and Firefox can block it from reading scripts hosted on other sites. The popup tells you how many scripts it could not read.
+Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The current scanner can miss data. It waits up to eight seconds for a page's scripts, and it reads scripts hosted on other sites only if you allow that. The popup tells you how many scripts it could not read.
 
 ## Install for local testing
 
@@ -28,7 +28,17 @@ Temporary add-ons are removed when Firefox restarts. Firefox also restricts exte
 
 ## Privacy and scope
 
-Plainview stores scan results locally in the browser until you clear them or remove the extension's data. It does not upload scan results to a Plainview service. A scan reads the active page and fetches scripts referenced by that page. Review or export only material you are authorized to handle.
+Plainview stores scan results locally in the browser until you clear them or remove the extension's data. It does not upload scan results to a Plainview service. A scan reads the active page and fetches scripts referenced by that page. When you allow access to other sites, the popup fetches those scripts without cookies or a referrer. Review or export only material you are authorized to handle.
+
+### Permissions
+
+| Permission | Why Plainview needs it |
+| --- | --- |
+| `storage` | Keeps scan results in Firefox until you clear them. |
+| `scripting` | Runs the scanner in the page when you start a scan. |
+| Access to all sites (optional) | Reads scripts that a page loads from other sites. Firefox asks when you press **Allow access to other sites**. You can withdraw it in `about:addons`. |
+
+Without the optional permission, Plainview can read only the tab where you open it.
 
 ## Licensing status
 

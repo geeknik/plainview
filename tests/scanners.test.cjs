@@ -10,7 +10,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // Loads a synthetic page, runs a content script on it, and returns the message it sends.
 // A script value may be text, { status, text }, or { hang: true } for one that never answers.
-async function runScanner(file, { url, html = '', stored, scripts = {}, fetched = [], fields = [], baseURI = url }) {
+async function runScanner(file, { url, html = '', stored, scripts = {}, fetched = [], fields = [], baseURI = url, missing = [] }) {
   const location = new URL(url);
   const messages = [];
   const context = vm.createContext({
@@ -45,7 +45,7 @@ async function runScanner(file, { url, html = '', stored, scripts = {}, fetched 
     },
   });
   const load = name => vm.runInContext(readFileSync(path.join(root, 'Firefox', name), 'utf8'), context);
-  load('page_source.js');
+  missing.push(...await load('page_source.js'));
   for (const name of [file].flat()) await load(name);
   assert.equal(messages.length, [file].flat().length);
   return JSON.parse(JSON.stringify(messages.at(-1)));
@@ -122,8 +122,9 @@ for (const { name, label, min, max } of [
 
 test('both scanners share one fetch per script and skip error pages', async () => {
   const fetched = [];
+  const missing = [];
   const message = await runScanner(['endpoint_finder.js', 'secrets_finder.js'], {
-    url: 'https://example.test/', fetched,
+    url: 'https://example.test/', fetched, missing,
     scripts: {
       'https://example.test/app.js': `"${KEY}"`,
       'https://example.test/gone.js': { status: 404, text: '"AKIA4444444444444444"' },
@@ -131,16 +132,17 @@ test('both scanners share one fetch per script and skip error pages', async () =
   });
   assert.deepEqual(fetched, ['https://example.test/app.js', 'https://example.test/gone.js']);
   assert.deepEqual(message.data.map(({ secret }) => secret), [KEY]);
-  assert.equal(message.unread, 1);
+  assert.deepEqual(missing, ['https://example.test/gone.js']);
 });
 
 test('a script that never answers does not block the other results', async () => {
-  const { data, unread } = await runScanner('endpoint_finder.js', {
-    url: 'https://example.test/', html: '"/control"',
+  const missing = [];
+  const { data } = await runScanner('endpoint_finder.js', {
+    url: 'https://example.test/', missing, html: '"/control"',
     scripts: { 'https://example.test/hang.js': { hang: true }, 'https://example.test/app.js': '"/from-script"' },
   });
   assert.deepEqual(data.map(({ endpoint }) => endpoint), ['https://example.test/control', 'https://example.test/from-script']);
-  assert.equal(unread, 1);
+  assert.deepEqual(missing, ['https://example.test/hang.js']);
 });
 
 test('malformed percent escapes in the page URL do not stop the scan', async () => {

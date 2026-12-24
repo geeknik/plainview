@@ -52,3 +52,14 @@
 .intro-use h3 {
     margin: 0;
 }
+
+.other-sites {
+    padding: 0 20px 20px 20px;
+    font-size: 13px;
+    text-align: center;
+    color: #6c6c6c;
+}
+
+.other-sites .btn {
+    margin-top: 8px;
+}

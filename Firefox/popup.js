@@ -85,12 +85,15 @@ async function runScan(button) {
     completedResults.clear();
     activeScan = { tabId: tab.id, domain: new URL(tab.url).hostname };
 
+    const unread = await loadPage(tab);
+
     // Run in sequence: both result handlers update the same stored record.
     await executeEndpointFinder(tab.id);
     await waitForEndpointResults(tab.id);
     await executeSecretsFinder(tab.id);
     await waitForSecretsResults(tab.id);
 
+    showUnreadScripts(unread);
     document.getElementById('scan-again').style.display = 'block';
   } catch (error) {
     console.error('Error in runScan:', error);
@@ -140,10 +143,26 @@ function waitForResult(action, tabId) {
   });
 }
 
+// Loads the page's sources for both scanners and returns how many scripts could not be read.
+async function loadPage({ id, url }) {
+  const target = { tabId: id };
+  const [{ result: missing }] = await browser.scripting.executeScript({ target, files: ['page_source.js'] });
+  if (!Array.isArray(missing)) throw new Error('Could not read the page');
+
+  const scripts = await readOtherSiteScripts(missing, new URL(url).origin);
+  if (scripts.length) await browser.scripting.executeScript({ target, func: addPageSources, args: [scripts] });
+  return missing.length - scripts.length;
+}
+
+// Runs in the page's isolated content script context.
+function addPageSources(scripts) {
+  return globalThis.plainviewPage.then(page => { page.sources.push(...scripts); });
+}
+
 async function executeEndpointFinder(tabId) {
   await browser.scripting.executeScript({
     target: { tabId: tabId },
-    files: ['page_source.js', 'endpoint_finder.js'],
+    files: ['endpoint_finder.js'],
   });
 }
 
@@ -271,14 +290,13 @@ async function handleReturnSecrets(request, domain) {
   }
   applyCurrentSearch('secrets');
 
-  showUnreadScripts(request.unread);
   document.getElementById('secrets-loader').style.display = "none";
 
 }
 
 function showUnreadScripts(count) {
   const progress = document.getElementById('loading-progress');
-  if (!Number.isInteger(count) || count < 1) {
+  if (count < 1) {
     progress.style.display = 'none';
     return;
   }
@@ -357,7 +375,8 @@ function appendEndpointToParamsDiv(paramsObj, paramsDiv) {
 async function getCurrentTabDomain() {
   const queryOptions = { active: true, currentWindow: true };
   const tabs = await browser.tabs.query(queryOptions);
-  if (tabs.length > 0) {
+  // Firefox hides the URL on pages the extension may not access.
+  if (tabs[0]?.url) {
     let url = new URL(tabs[0].url);
     return url.hostname;
   }

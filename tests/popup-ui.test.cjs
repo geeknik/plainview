@@ -278,13 +278,90 @@ test('a failed rescan keeps saved results visible', async () => {
   assert.equal(document.getElementById('loading-progress').textContent, 'Scan could not complete on this page.');
 });
 
-test('unread scripts are reported after a scan', async () => {
-  const { context, document, display } = popupContext({});
-  await context.handleReturnSecrets({ data: [], unread: 2 }, 'example.test');
-  assert.equal(display('loading-progress'), 'flex');
-  assert.match(document.getElementById('loading-progress').textContent, /^2 scripts could not be read/);
-  await context.handleReturnSecrets({ data: [], unread: 0 }, 'example.test');
-  assert.equal(display('loading-progress'), 'none');
+// Runs a whole scan. The page reports `missing` scripts; `replies` maps URLs to response bodies.
+async function scanWithMissing({ missing, granted, replies = {} }) {
+  const fetched = [];
+  const injected = [];
+  const messages = [];
+  const document = documentMock();
+  const send = action => messages.forEach(listener => listener({ action, data: [], params: [] }, { tab: { id: 7 } }));
+  const context = vm.createContext({
+    document, URL, TextDecoder, AbortSignal, setTimeout, clearTimeout, console: { ...console, error() {} },
+    CustomEvent: class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } },
+    fetch: async (url, options) => {
+      fetched.push({ url, options });
+      if (!(url in replies)) throw new Error('synthetic');
+      return new Response(replies[url]);
+    },
+    browser: {
+      tabs: { query: async () => [{ id: 7, url: 'https://example.test/page' }] },
+      permissions: { contains: async () => granted, request: async () => (granted = true) },
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+      runtime: { onMessage: { addListener: listener => messages.push(listener) } },
+      scripting: { executeScript: async ({ files, args }) => {
+        if (args) injected.push(...args[0]);
+        else if (files.includes('page_source.js')) return [{ result: missing }];
+        else send(files.includes('endpoint_finder.js') ? 'returnResults' : 'returnSecrets');
+        return [{}];
+      } },
+    },
+  });
+  for (const file of ['other_sites.js', 'popup.js']) {
+    vm.runInContext(readFileSync(path.join(root, 'Firefox', file), 'utf8'), context);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  const scan = document.getElementById('find-endpoints');
+  await scan.listeners.click[0].call(scan);
+  const status = document.getElementById('loading-progress');
+  return { document, fetched, injected, message: status.style.display === 'none' ? '' : status.textContent };
+}
+
+const OTHER = 'https://cdn.test/app.js';
+const SAME = 'https://example.test/gone.js';
+
+test('scripts on other sites are counted, not fetched, without permission', async () => {
+  const { document, fetched, message } = await scanWithMissing({ missing: [OTHER, SAME], granted: false, replies: { [OTHER]: 'x' } });
+  assert.equal(fetched.length, 0);
+  assert.match(message, /^2 scripts could not be read/);
+  assert.equal(document.getElementById('other-sites').style.display, 'block');
+});
+
+test('scripts on other sites are read without credentials once allowed', async () => {
+  const { document, fetched, injected, message } = await scanWithMissing({
+    missing: [OTHER, SAME, 'file:///etc/hosts', 'http://[bad'], granted: true, replies: { [OTHER]: 'const a = "caf\u00e9";' },
+  });
+  assert.deepEqual(fetched.map(({ url }) => url), [OTHER]);
+  assert.equal(fetched[0].options.credentials, 'omit');
+  assert.equal(fetched[0].options.referrerPolicy, 'no-referrer');
+  assert.ok(fetched[0].options.signal);
+  assert.deepEqual(JSON.parse(JSON.stringify(injected)), [{ source: OTHER, text: 'const a = "caf\u00e9";' }]);
+  assert.match(message, /^3 scripts could not be read/);
+  assert.equal(document.getElementById('other-sites').style.display, 'none');
+});
+
+test('scripts on other sites share a size limit', async () => {
+  const big = 'x'.repeat(30 * 1024 * 1024);
+  const { injected, message } = await scanWithMissing({
+    missing: [OTHER, OTHER + '?2'], granted: true, replies: { [OTHER]: big, [OTHER + '?2']: big },
+  });
+  assert.equal(injected.length, 1);
+  assert.match(message, /^1 script could not be read/);
+});
+
+test('allowing other sites hides the notice and rescans open results', async () => {
+  const { document, fetched } = await scanWithMissing({ missing: [OTHER], granted: false, replies: { [OTHER]: 'x' } });
+  await document.getElementById('allow-other-sites').listeners.click[0]();
+  assert.equal(document.getElementById('other-sites').style.display, 'none');
+  assert.deepEqual(fetched.map(({ url }) => url), [OTHER]);
+  assert.equal(document.getElementById('loading-progress').style.display, 'none');
+});
+
+// Firefox gives access to the clicked tab through optional_host_permissions, so activeTab is not needed.
+test('the manifest asks only for permissions the extension uses', () => {
+  const manifest = JSON.parse(readFileSync(path.join(root, 'Firefox/manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.permissions, ['storage', 'scripting']);
+  assert.deepEqual(manifest.optional_host_permissions, ['*://*/*']);
+  assert.equal(manifest.host_permissions, undefined);
 });
 
 test('spreadsheet export shortens oversized cells and explains empty or failed exports', async () => {

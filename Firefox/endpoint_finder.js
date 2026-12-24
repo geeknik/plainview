@@ -3,7 +3,7 @@
   let paramNames = new Set;
   let pathResults = new Set;
 
-  const { sources, unread } = await globalThis.plainviewPage;
+  const { sources } = await globalThis.plainviewPage;
 
   // Quoted full URLs, rooted paths, and common relative API paths. The length limit
   // keeps embedded data such as base64 images out of the results.
@@ -83,7 +83,7 @@
   }
 
   getUrlParams(window.location.href);
-  browser.runtime.sendMessage({ action: "returnResults", data: Array.from(pathResults), params: Array.from(paramNames), unread });
+  browser.runtime.sendMessage({ action: "returnResults", data: Array.from(pathResults), params: Array.from(paramNames) });
 })();
 
 function deleteTrailingSlashes(url) {

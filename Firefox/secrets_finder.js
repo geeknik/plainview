@@ -1,5 +1,5 @@
 (async function () {
-  const { sources, unread } = await globalThis.plainviewPage;
+  const { sources } = await globalThis.plainviewPage;
   delete globalThis.plainviewPage;
   // Page content controls the input, so every pattern must run in linear time:
   // limit gaps between a label and its value, and anchor the start of long runs.
@@ -50,7 +50,7 @@
     return output;
   }
 
-  browser.runtime.sendMessage({ action: "returnSecrets", data: writeResults(), unread });
+  browser.runtime.sendMessage({ action: "returnSecrets", data: writeResults() });
 
   async function getDomainData(domain) {
     try {

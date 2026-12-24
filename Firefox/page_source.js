@@ -5,12 +5,14 @@ globalThis.plainviewPage = (async function () {
   const signal = AbortSignal.timeout(SCRIPT_LOAD_LIMIT_MS);
   const urls = new Set(Array.from(document.getElementsByTagName("script"), script => script.src).filter(Boolean));
 
+  const missing = [];
   const scripts = await Promise.all(Array.from(urls, async source => {
     try {
       const response = await fetch(source, { signal });
-      if (!response.ok) return null;
+      if (!response.ok) throw new Error("Script not available");
       return { source, text: await response.text() };
     } catch {
+      missing.push(source);
       return null;
     }
   }));
@@ -21,9 +23,11 @@ globalThis.plainviewPage = (async function () {
     return html.replace(/&(amp|quot|lt|gt|nbsp);/g, (_, name) => characters[name]);
   }
 
-  const loaded = scripts.filter(Boolean);
   return {
-    sources: [{ source: "HTML", text: decodeSerialized(document.documentElement.outerHTML) }, ...loaded],
-    unread: scripts.length - loaded.length,
+    sources: [{ source: "HTML", text: decodeSerialized(document.documentElement.outerHTML) }, ...scripts.filter(Boolean)],
+    missing,
   };
 })();
+
+// The popup receives this last value: the scripts it may still be able to read.
+globalThis.plainviewPage.then(({ missing }) => missing);
