@@ -9,7 +9,7 @@ const secretPatterns = {
   "Facebook OAuth": /facebook.{0,40}?['"][0-9a-f]{32}['"]/gi,
   "Generic API Key": /api[_-]?key.{0,40}?['"][0-9a-z]{32,45}['"]/gi,
   "Google API Key": /AIza[0-9A-Za-z\-_]{35}/g,
-  "Google User Content API Key": /(?<![0-9])[0-9]{1,30}-[0-9A-Za-z_]{32}\.apps\.googleusercontent\.com/g,
+  "Google OAuth Client ID (public by design)": /(?<![0-9])[0-9]{1,30}-[0-9A-Za-z_]{32}\.apps\.googleusercontent\.com/g,
   "Google OAuth Access Token": /ya29\.[0-9A-Za-z\-_]+/g,
   "Heroku API Key": /heroku.{0,40}?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
   "JSON Web Token": /(?<![\w-])eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g,

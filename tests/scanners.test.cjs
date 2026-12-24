@@ -316,3 +316,22 @@ test('Mapbox tokens are found and labelled by kind', async () => {
   }
   assert.deepEqual(await secretsIn(`"task.eyJ${rep('a', 40)}.${rep('b', 22)}" "sk.eyJshort.x" "sk.test"`), []);
 });
+
+test('Google client IDs are labelled as public', async () => {
+  const id = `123456789012-${rep('a', 32)}.apps.googleusercontent.com`;
+  assert.deepEqual(await secretsIn(`"${id}"`), [{ name: 'Google OAuth Client ID (public by design)', secret: id }]);
+});
+
+test('an original file replaces its bundle as the source', () => {
+  const original = 'src/a.ts (original source in https://example.test/app.js.map)';
+  const { endpoints } = scan({
+    url: ORIGIN, scripts: { 'https://example.test/app.js': '"/x"' }, stored: {},
+  });
+  const context = vm.createContext({ URL });
+  load(context, 'endpoint_finder.js');
+  const again = context.findEndpoints({
+    documents: [{ url: ORIGIN, base: ORIGIN, fields: [], source: 'HTML' }],
+    sources: [{ source: original, url: 'https://example.test/app.js', text: '"/x"', base: ORIGIN }],
+  }, { endpoints, params: [] });
+  assert.deepEqual(plain(again.endpoints), [{ endpoint: `${ORIGIN}/x`, source: original, external: false }]);
+});

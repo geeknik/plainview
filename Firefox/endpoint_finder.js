@@ -86,11 +86,15 @@ function decodeParam(name) {
   }
 }
 
-// Keeps one result for each key: the first from the site's own files, then the first with a certain host.
+// Keeps one result for each key: from the site's own files if possible, then with a certain host,
+// then from the page or an original file, which is easier to read than a script.
 // Results saved by versions that did not record `external` are always refreshed.
 function collectResults(stored, keyOf) {
   const results = new Map();
-  const rank = ({ external, uncertain }) => (external === undefined ? 3 : Number(external) + Number(Boolean(uncertain)));
+  const rank = ({ source, external, uncertain }) => {
+    if (external === undefined) return 3;
+    return Number(external) + Number(Boolean(uncertain)) + (/^https?:/.test(source) ? 0.5 : 0);
+  };
   function add(result) {
     const key = keyOf(result);
     const known = results.get(key);

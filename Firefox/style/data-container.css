@@ -99,6 +99,18 @@
     font-weight: 600;
 }
 
+.loading-progress:has(+ .read-more) {
+    flex-basis: 100%;
+}
+
+.container-end:has(.read-more) {
+    flex-wrap: wrap;
+}
+
+.read-more {
+    margin: 8px auto 0;
+}
+
 .result-source {
     font-size: 11px;
     color: #6c6c6c;

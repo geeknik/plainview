@@ -1,4 +1,6 @@
 let activeScan = false;
+// The domain and loaded files of the last scan, while it has more files to read.
+let unfinishedScan = null;
 
 loadDataForCurrentDomain();
 
@@ -83,6 +85,7 @@ async function runScan(button) {
       document.getElementById(type + '-loader').style.display = 'flex';
       document.getElementById(type + '-results').style.display = 'none';
     }
+    offerMore(null);
     progress.style.display = 'flex';
     progress.textContent = 'Still loading, please do not close the popup...';
 
@@ -92,12 +95,7 @@ async function runScan(button) {
 
     const domain = new URL(tab.url).hostname;
     const loaded = await loadSources(tab, message => { progress.textContent = message; });
-    const stored = await getDomainData(domain) || { endpoints: [], secrets: [], params: [] };
-    const results = { ...findEndpoints(loaded, stored), secrets: findSecrets(loaded, stored) };
-    await setDomainData(domain, results);
-
-    showResults(results);
-    showUnread(loaded);
+    await addResults(domain, loaded);
   } catch (error) {
     console.error('Error in runScan:', error);
     // Return to the saved results, or to the start screen if there are none.
@@ -114,6 +112,47 @@ async function runScan(button) {
   }
 }
 
+// Finds results in newly loaded files and adds them to the saved ones.
+async function addResults(domain, loaded) {
+  const stored = await getDomainData(domain) || { endpoints: [], secrets: [], params: [] };
+  const results = { ...findEndpoints(loaded, stored), secrets: findSecrets(loaded, stored) };
+  await setDomainData(domain, results);
+  showResults(results);
+  showUnread(loaded);
+  offerMore({ domain, loaded });
+}
+
+function offerMore(scan) {
+  const waiting = scan ? scan.loaded.skippedScripts + scan.loaded.skippedMaps : 0;
+  const button = document.getElementById('read-more');
+  unfinishedScan = waiting ? scan : null;
+  button.textContent = `Read more files (${waiting})`;
+  button.style.display = waiting ? 'block' : 'none';
+}
+
+document.getElementById('read-more').addEventListener('click', async function () {
+  if (this.disabled || activeScan || !unfinishedScan) return;
+  const { domain, loaded } = unfinishedScan;
+  const progress = document.getElementById('loading-progress');
+  const buttons = [this, document.getElementById('scan-again'), document.getElementById('clear-results')];
+  activeScan = true;
+  buttons.forEach(button => { button.disabled = true; });
+  try {
+    await addResults(domain, await loaded.loadMore(message => {
+      progress.textContent = message;
+      progress.style.display = 'flex';
+    }));
+  } catch (error) {
+    console.error('Could not read more files:', error);
+    offerMore(null);
+    progress.textContent = 'More files could not be read. Press Rescan to start again.';
+    progress.style.display = 'flex';
+  } finally {
+    activeScan = false;
+    buttons.forEach(button => { button.disabled = false; });
+  }
+});
+
 document.getElementById('clear-results').addEventListener('click', async function () {
   if (this.disabled || activeScan) return;
   this.disabled = true;
@@ -129,6 +168,7 @@ document.getElementById('clear-results').addEventListener('click', async functio
     document.getElementById('secrets-results').style.display = 'none';
     document.getElementById('params-results').style.display = 'none';
     displayStartContainer();
+    offerMore(null);
     document.getElementById('loading-progress').style.display = 'none';
   } catch {
     console.error('Could not clear stored results');
@@ -141,13 +181,15 @@ document.getElementById('clear-results').addEventListener('click', async functio
   }
 });
 
-function showUnread({ unreadScripts, unreadFrames, skippedFiles }) {
+function showUnread({ unreadScripts, unreadFiles, unreadFrames, skippedScripts, skippedMaps }) {
   const progress = document.getElementById('loading-progress');
-  const count = (number, name) => `${number} ${name}${number === 1 ? '' : 's'}`;
-  const unread = [unreadScripts && count(unreadScripts, 'script'), unreadFrames && count(unreadFrames, 'embedded frame')].filter(Boolean);
+  const list = new Intl.ListFormat('en');
+  const counts = entries => entries.filter(([number]) => number).map(([number, name]) => `${number} ${name}${number === 1 ? '' : 's'}`);
+  const unread = counts([[unreadScripts, 'script'], [unreadFiles, 'later-loaded file'], [unreadFrames, 'embedded frame']]);
+  const skipped = counts([[skippedScripts, 'later-loaded script'], [skippedMaps, 'source map']]);
   const notes = [];
-  if (unread.length) notes.push(`${unread.join(' and ')} could not be read, so results may be incomplete.`);
-  if (skippedFiles) notes.push(`${count(skippedFiles, 'later-loaded file')} skipped to limit requests.`);
+  if (unread.length) notes.push(`${list.format(unread)} could not be read, so results may be incomplete.`);
+  if (skipped.length) notes.push(`${list.format(skipped)} ${skippedScripts + skippedMaps === 1 ? 'has' : 'have'} not been read yet, to limit requests.`);
   progress.textContent = notes.join(' ');
   progress.style.display = notes.length ? 'flex' : 'none';
 }
