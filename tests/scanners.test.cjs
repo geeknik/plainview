@@ -10,19 +10,18 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // Loads a synthetic page, runs a content script on it, and returns the message it sends.
 // A script value may be text, { status, text }, or { hang: true } for one that never answers.
-async function runScanner(file, { url, html = '', stored, scripts = {}, fetched = [] }) {
+async function runScanner(file, { url, html = '', stored, scripts = {}, fetched = [], fields = [], baseURI = url }) {
   const location = new URL(url);
   const messages = [];
   const context = vm.createContext({
     URL, console,
     window: { location },
     document: {
-      baseURI: location.href,
+      baseURI,
       documentElement: { outerHTML: html },
       getElementsByTagName: () => Object.keys(scripts).map(src => ({ src })),
-      querySelectorAll: () => [],
+      querySelectorAll: () => fields.map(field => ({ type: 'text', getAttribute: () => field.name, ...field })),
     },
-    DOMParser: class { parseFromString() { return { getElementsByTagName: () => [] }; } },
     AbortSignal: {
       timeout() {
         const controller = new AbortController();
@@ -91,8 +90,8 @@ test('relative endpoints keep the page origin, including a nonstandard port', as
 
 test('endpoints that name their own host are not attached to the page origin', async () => {
   assert.deepEqual(await scanEndpoints('https://example.test:8443/', '"//cdn.test/app.js"'), ['https://cdn.test/app.js']);
-  assert.deepEqual(await scanEndpoints('https://example.test:8443/', 'https://api.test/v1'), ['https://api.test/v1']);
-  assert.deepEqual(await scanEndpoints('https://example.test:8443/', '"//"'), ['https://example.test:8443']);
+  assert.deepEqual(await scanEndpoints('https://example.test:8443/', '"https://api.test/v1"'), ['https://api.test/v1']);
+  assert.deepEqual(await scanEndpoints('https://example.test:8443/', '"//" "https://..."'), []);
 });
 
 for (const { name, label, min, max } of [
@@ -159,5 +158,57 @@ test('named credentials stay short and hostile input scans in linear time', asyn
   const start = performance.now();
   const { data } = await runScanner('secrets_finder.js', { url: 'https://example.test/', html });
   assert.deepEqual(data, [{ name: 'Facebook OAuth', secret: `facebook = "${hex}"` }]);
+  assert.ok(performance.now() - start < 2000);
+});
+
+const ORIGIN = 'https://example.test';
+const endpointsIn = html => scanEndpoints(`${ORIGIN}/app/page`, html);
+
+test('quoted full URLs are found, except XML namespaces', async () => {
+  assert.deepEqual(await endpointsIn('fetch("https://api.test/v1?a=1"); x=\'HTTP://old.test/x\'; "http://www.w3.org/2000/svg" "https://"'),
+    ['https://api.test/v1?a=1', 'HTTP://old.test/x']);
+  assert.deepEqual(await endpointsIn(String.raw`{"next":"https:\/\/api.test\/v2?a=1\u0026b=2"}`), ['https://api.test/v2?a=1&b=2']);
+});
+
+test('serialized attribute links keep every parameter', async () => {
+  const message = await runScanner('endpoint_finder.js', { url: `${ORIGIN}/`, html: '<a href="/list?one=1&amp;two=2">x</a>' });
+  assert.deepEqual(message.data.map(({ endpoint }) => endpoint), [`${ORIGIN}/list?one=1&two=2`]);
+  assert.deepEqual(message.params, ['one', 'two']);
+});
+
+test('paths may contain templates, placeholders, and escapes', async () => {
+  const paths = ['/users/${id}/posts', '/items/:id', '/a%20b', '/@me', '/tilde~', '/x,y', '/q?a[]=1'];
+  assert.deepEqual(await endpointsIn(paths.map(value => `\`${value}\``).join(';')), paths.map(value => ORIGIN + value));
+});
+
+test('relative API paths resolve against the document base', async () => {
+  assert.deepEqual(await endpointsIn('"api/v1/x" "v2/users" "text/plain" "lodash/fp" "MM/DD/YYYY"'),
+    [`${ORIGIN}/app/api/v1/x`, `${ORIGIN}/app/v2/users`]);
+  const { data } = await runScanner('endpoint_finder.js', { url: `${ORIGIN}/`, baseURI: 'https://base.test/sub/', html: '"api/x" "/y"' });
+  assert.deepEqual(data.map(({ endpoint }) => endpoint).sort(), ['https://base.test/sub/api/x', 'https://base.test/y']);
+});
+
+test('embedded data and code fragments are not endpoints', async () => {
+  assert.deepEqual(await endpointsIn(`"/9j/${'A'.repeat(5000)}" "/>" "/*" "/ x" "/)" "/,"`), []);
+});
+
+test('trailing underscores are kept and trailing slashes merge', async () => {
+  assert.deepEqual(await endpointsIn('"/foo_" "/__init__" "/users/" "/users" "/q?"'),
+    ['/foo_', '/__init__', '/users', '/q'].map(value => ORIGIN + value));
+});
+
+test('parameters exclude fragments and template code, and include fields outside forms', async () => {
+  const { params } = await runScanner('endpoint_finder.js', {
+    url: `${ORIGIN}/?page=1#section`, html: '`/p?tab#frag` `/#/route?hash=/a?nested=1` `/t?${name}=1&ok=${a&&b}`',
+    fields: [{ name: 'loose' }, { name: 'go', type: 'submit' }, { name: '' }, { name: 'tab' }],
+  });
+  assert.deepEqual(params, ['tab', 'hash', 'ok', 'loose', 'page']);
+});
+
+test('endpoint scanning stays fast on large and hostile input', async () => {
+  const html = Array.from({ length: 20000 }, (_, i) => `"/path/${i}?p${i}=1"`).join(' ') + '"/a'.repeat(50000) + `"/${'a'.repeat(500000)}`;
+  const start = performance.now();
+  const { data } = await runScanner('endpoint_finder.js', { url: `${ORIGIN}/`, html });
+  assert.ok(data.length >= 20000);
   assert.ok(performance.now() - start < 2000);
 });

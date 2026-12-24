@@ -1,15 +1,19 @@
 (async function () {
 
-  let paramNameSet = [];
+  let paramNames = new Set;
   let pathResults = new Set;
 
   const { sources, unread } = await globalThis.plainviewPage;
-  let pageContent = document.documentElement.outerHTML;
-  let regex1 = /(?<=(\"|\'|\`))\/[a-zA-Z0-9_?&=\/\-\#\.]*(?=(\"|\'|\`))/g;
-  let regex2 = /^(http|https):\/\/[^ "]+$/g;
-  let regex3 = /^(http|https):\/\/[^\s/$.?#].[^\s]*$/ig;
 
-  let regexList = [regex1, regex2, regex3];
+  // Quoted full URLs, rooted paths, and common relative API paths. The length limit
+  // keeps embedded data such as base64 images out of the results.
+  const pathChar = String.raw`[\w\-.~:/?#[\]@!$&()*+,;=%{}|^]`;
+  const endpointRegex = new RegExp('(?<=(["\'`]))(?:' + [
+    String.raw`https?://[\w[$]${pathChar}{0,2047}`,
+    String.raw`/(?:/?[\w@:$~%.{?#\-]${pathChar}{0,2047})?`,
+    String.raw`(?:api|rest|graphql|ajax|rpc|oauth2?|v\d{1,2})/${pathChar}{1,2047}`,
+  ].join('|') + String.raw`)(?=\1)`, 'gi');
+  const xmlNamespaceRegex = /^http:\/\/www\.w3\.org\//i;
 
   const baseUrl = extractDomain(window.location.origin)
   const nodeModulesRegex = /node_modules/;
@@ -28,46 +32,35 @@
     }
   }
 
-  // Resolve against the origin, not baseUrl: the storage key has no port.
+  // Resolve as the page would. Joining text, unlike new URL(), keeps templates such as ${id} readable.
   function toAbsoluteUrl(path) {
-    if (/^\/\/[^\/]/.test(path)) return window.location.protocol + path;
-    return path.startsWith('/') ? window.location.origin + path : path;
+    if (/^https?:/i.test(path)) return path;
+    const base = new URL(document.baseURI);
+    if (path.startsWith('//')) return base.protocol + path;
+    return path.startsWith('/') ? base.origin + path : new URL('.', base).href + path;
   }
 
   function removeHttpOrHttps(inputString) {
-    return inputString.replace(/^(http:\/\/|https:\/\/)/, "");
+    return inputString.replace(/^https?:\/\//i, "");
   }
 
   for (const { source, text } of sources) {
-    regexList.forEach(regex => {
-      for (const match of text.matchAll(regex)) {
-        if (source === 'HTML' || !isItSlashe(match[0])) addPath(match[0], source);
-      }
-    });
+    // JSON often escapes slashes and ampersands inside strings.
+    const content = text.replace(/\\\/|\\u0026/g, escape => escape === '\\/' ? '/' : '&');
+    for (const [path] of content.matchAll(endpointRegex)) {
+      if ((source === 'HTML' || path !== '/') && !xmlNamespaceRegex.test(path)) addPath(path, source);
+    }
   }
 
-  getFormsParams();
-
-  function getFormsParams() {
-    let parser = new DOMParser().parseFromString(pageContent, "text/html");
-    let forms = parser.getElementsByTagName('form');
-
-    Array.from(forms).forEach(form => {
-      Array.from(form.elements).forEach(element => {
-        if (element.type !== 'submit' && element.name) {
-          let paramName = element.name;
-          if (!paramNameSet.includes(paramName)) paramNameSet.push(paramName);
-        }
-      });
-    });
+  for (const field of document.querySelectorAll('input, select, textarea, button')) {
+    const name = field.getAttribute('name');
+    if (name && field.type !== 'submit') paramNames.add(name);
   }
 
   function getUrlParams(url) {
-    const paramsRegex = /[?&]([^=&]+)(?:=([^&]*))?/g;
-    let match;
-    while ((match = paramsRegex.exec(url)) !== null) {
-      const paramName = decodeParam(match[1]);
-      if (!paramNameSet.includes(paramName)) paramNameSet.push(paramName);
+    for (const [, name] of url.matchAll(/[?&]([^=&#?]+)(?:=[^&#]*)?/g)) {
+      // Skip pieces of template code such as ${key}.
+      if (!/[{}()|]/.test(name)) paramNames.add(decodeParam(name));
     }
   }
 
@@ -83,22 +76,18 @@
     try {
       let result = await browser.storage.local.get(domain);
       pathResults = new Set(result[domain]?.endpoints || []);
-      paramNameSet = result[domain]?.params || [];
+      paramNames = new Set(result[domain]?.params || []);
     } catch (error) {
       console.error("Failed to retrieve domain data: ", error);
     }
   }
 
   getUrlParams(window.location.href);
-  browser.runtime.sendMessage({ action: "returnResults", data: Array.from(pathResults), params: paramNameSet, unread });
+  browser.runtime.sendMessage({ action: "returnResults", data: Array.from(pathResults), params: Array.from(paramNames), unread });
 })();
 
 function deleteTrailingSlashes(url) {
-  return url.replace(/[\/?_\.]+$/, '');
-}
-
-function isItSlashe(url) {
-  return /^[\/\\]+$/.test(url);
+  return url.replace(/[\/?.]+$/, '');
 }
 
 function extractDomain(url) {

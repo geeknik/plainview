@@ -15,9 +15,15 @@ globalThis.plainviewPage = (async function () {
     }
   }));
 
+  // outerHTML escapes only these characters. One pass keeps "&amp;quot;" from becoming a quote.
+  function decodeSerialized(html) {
+    const characters = { amp: "&", quot: '"', lt: "<", gt: ">", nbsp: "\u00a0" };
+    return html.replace(/&(amp|quot|lt|gt|nbsp);/g, (_, name) => characters[name]);
+  }
+
   const loaded = scripts.filter(Boolean);
   return {
-    sources: [{ source: "HTML", text: document.documentElement.outerHTML }, ...loaded],
+    sources: [{ source: "HTML", text: decodeSerialized(document.documentElement.outerHTML) }, ...loaded],
     unread: scripts.length - loaded.length,
   };
 })();
