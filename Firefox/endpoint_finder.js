@@ -3,7 +3,7 @@
   let paramNameSet = [];
   let pathResults = new Set;
 
-  let scripts = document.getElementsByTagName("script");
+  const { sources, unread } = await globalThis.plainviewPage;
   let pageContent = document.documentElement.outerHTML;
   let regex1 = /(?<=(\"|\'|\`))\/[a-zA-Z0-9_?&=\/\-\#\.]*(?=(\"|\'|\`))/g;
   let regex2 = /^(http|https):\/\/[^ "]+$/g;
@@ -15,13 +15,15 @@
   const nodeModulesRegex = /node_modules/;
 
   await getDomainData(baseUrl);
+  const knownEndpoints = new Set(Array.from(pathResults, result => removeHttpOrHttps(result.endpoint)));
 
   function addPath(path, source) {
     let absoluteUrl = toAbsoluteUrl(path);
     getUrlParams(absoluteUrl)
     absoluteUrl = deleteTrailingSlashes(absoluteUrl)
-    const exists = Array.from(pathResults).some(result => removeHttpOrHttps(result.endpoint) === removeHttpOrHttps(absoluteUrl));
-    if (!nodeModulesRegex.test(absoluteUrl) && !exists) {
+    const key = removeHttpOrHttps(absoluteUrl);
+    if (!nodeModulesRegex.test(absoluteUrl) && !knownEndpoints.has(key)) {
+      knownEndpoints.add(key);
       pathResults.add({ endpoint: absoluteUrl, source: source });
     }
   }
@@ -36,24 +38,12 @@
     return inputString.replace(/^(http:\/\/|https:\/\/)/, "");
   }
 
-  function fetchAndTestRegex(scriptSrc) {
-    fetch(scriptSrc)
-      .then(response => response.text())
-      .then(scriptContent => {
-        regexList.forEach(regex => {
-          const matches = scriptContent.matchAll(regex);
-          for (const match of matches) {
-            if (!isItSlashe(match[0]) && baseUrl !== match[0]) addPath(match[0], scriptSrc);
-          }
-        });
-      })
-      .catch(error => console.log("An error occurred: ", error));
-  }
-
-  for (let script of scripts) {
-    if (script.src) {
-      fetchAndTestRegex(script.src);
-    }
+  for (const { source, text } of sources) {
+    regexList.forEach(regex => {
+      for (const match of text.matchAll(regex)) {
+        if (source === 'HTML' || !isItSlashe(match[0])) addPath(match[0], source);
+      }
+    });
   }
 
   getFormsParams();
@@ -70,21 +60,22 @@
         }
       });
     });
-
-    regexList.forEach(regex => {
-      const matches = pageContent.matchAll(regex);
-      for (const match of matches) {
-        addPath(match[0], 'HTML');
-      }
-    });
   }
 
   function getUrlParams(url) {
     const paramsRegex = /[?&]([^=&]+)(?:=([^&]*))?/g;
     let match;
     while ((match = paramsRegex.exec(url)) !== null) {
-      const paramName = decodeURIComponent(match[1]);
+      const paramName = decodeParam(match[1]);
       if (!paramNameSet.includes(paramName)) paramNameSet.push(paramName);
+    }
+  }
+
+  function decodeParam(name) {
+    try {
+      return decodeURIComponent(name);
+    } catch {
+      return name;
     }
   }
 
@@ -98,11 +89,8 @@
     }
   }
 
-  setTimeout(() => {
-    const curRef = window.location.href;
-    getUrlParams(curRef);
-    browser.runtime.sendMessage({ action: "returnResults", data: Array.from(pathResults), params: paramNameSet });
-  }, 3000);
+  getUrlParams(window.location.href);
+  browser.runtime.sendMessage({ action: "returnResults", data: Array.from(pathResults), params: paramNameSet, unread });
 })();
 
 function deleteTrailingSlashes(url) {

@@ -31,6 +31,7 @@ async function withCurrentDomainData(callback) {
     if (domainData) await callback(domainData, domain);
   } catch (error) {
     console.error('Error using domain data: ', error);
+    showStatus('That action could not be completed.');
   }
 }
 
@@ -45,23 +46,41 @@ function setupDomainSpecificListeners() {
   document.getElementById('download-all-data').addEventListener('click', () => withCurrentDomainData((data, domain) => downloadAllDataInXlsx(data, domain)));
 }
 
+function showStatus(message) {
+  const status = document.getElementById('loading-progress');
+  status.textContent = message;
+  status.style.display = 'flex';
+}
+
+// Spreadsheet cells hold at most 32,767 characters; longer text makes the export fail.
+function fitCell(value) {
+  const marker = '... [shortened]';
+  const text = String(value ?? '');
+  return text.length > 32767 ? text.slice(0, 32767 - marker.length) + marker : text;
+}
+
 function downloadAllDataInXlsx(data, domainName) {
   let workbook = XLSX.utils.book_new();
 
   if (data.endpoints && data.endpoints.length > 0) {
-    let wsEndpoints = XLSX.utils.json_to_sheet(data.endpoints);
+    let wsEndpoints = XLSX.utils.json_to_sheet(data.endpoints.map(({ endpoint, source }) => ({ endpoint: fitCell(endpoint), source: fitCell(source) })));
     XLSX.utils.book_append_sheet(workbook, wsEndpoints, 'Endpoints');
   }
 
   if (data.secrets && data.secrets.length > 0) {
-    let wsSecrets = XLSX.utils.json_to_sheet(data.secrets);
+    let wsSecrets = XLSX.utils.json_to_sheet(data.secrets.map(({ name, secret }) => ({ name: fitCell(name), secret: fitCell(secret) })));
     XLSX.utils.book_append_sheet(workbook, wsSecrets, 'Secrets');
   }
 
   if (data.params && data.params.length > 0) {
-    let paramsFormatted = data.params.map(param => ({ Param: param }));
+    let paramsFormatted = data.params.map(param => ({ Param: fitCell(param) }));
     let wsParams = XLSX.utils.json_to_sheet(paramsFormatted);
     XLSX.utils.book_append_sheet(workbook, wsParams, 'Params');
+  }
+
+  if (!workbook.SheetNames.length) {
+    showStatus('There are no results to export.');
+    return;
   }
 
   const fileName = `${domainName}-data.xlsx`;

@@ -233,3 +233,87 @@ test('existing search terms apply to replaced and restored results', async () =>
   context.loadDomainDataToUI(stored.endpoints, 'endpoints');
   assert.deepEqual(document.getElementById('endpoints-results').children.map(row => row.style.display), ['none', '']);
 });
+
+function popupContext({ stored, executeScript }) {
+  const document = documentMock();
+  const context = vm.createContext({
+    document, URL, console: { ...console, error() {} }, setTimeout, clearTimeout,
+    browser: {
+      tabs: { query: async () => [{ id: 7, url: 'https://example.test/' }] },
+      scripting: { executeScript },
+      storage: { local: { get: async () => (stored ? { 'example.test': stored } : {}), set: async () => {} } },
+      runtime: { onMessage: { addListener() {} } },
+    },
+  });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
+  return { context, document, display: id => document.getElementById(id).style.display };
+}
+
+test('a failed first scan offers Scan Page again', async () => {
+  const { document, display } = popupContext({ executeScript: async () => { throw new Error('synthetic'); } });
+  const scan = document.getElementById('find-endpoints');
+  await new Promise(resolve => setImmediate(resolve));
+  await scan.listeners.click[0].call(scan);
+  assert.equal(display('start-container'), 'block');
+  assert.equal(display('data-container'), 'none');
+  assert.equal(display('loading-progress'), 'flex');
+  assert.equal(document.getElementById('loading-progress').textContent, 'Scan could not complete on this page.');
+  assert.equal(scan.disabled, false);
+});
+
+test('a failed rescan keeps saved results visible', async () => {
+  const { document, display } = popupContext({
+    stored: { endpoints: [{ endpoint: 'https://example.test/old' }], params: ['old'], secrets: [{ name: 'old', secret: 'old' }] },
+    executeScript: async () => { throw new Error('synthetic'); },
+  });
+  const rescan = document.getElementById('scan-again');
+  await new Promise(resolve => setImmediate(resolve));
+  await rescan.listeners.click[0].call(rescan);
+  for (const type of ['endpoints', 'params', 'secrets']) {
+    assert.equal(display(type + '-results'), 'block');
+    assert.equal(document.getElementById(type + '-results').children.length, 1);
+    assert.equal(display(type + '-loader'), 'none');
+  }
+  assert.equal(display('scan-again'), 'block');
+  assert.equal(document.getElementById('loading-progress').textContent, 'Scan could not complete on this page.');
+});
+
+test('unread scripts are reported after a scan', async () => {
+  const { context, document, display } = popupContext({});
+  await context.handleReturnSecrets({ data: [], unread: 2 }, 'example.test');
+  assert.equal(display('loading-progress'), 'flex');
+  assert.match(document.getElementById('loading-progress').textContent, /^2 scripts could not be read/);
+  await context.handleReturnSecrets({ data: [], unread: 0 }, 'example.test');
+  assert.equal(display('loading-progress'), 'none');
+});
+
+test('spreadsheet export shortens oversized cells and explains empty or failed exports', async () => {
+  const document = documentMock();
+  const written = [];
+  let data = { endpoints: [], params: ['p'.repeat(40000)], secrets: [{ name: 'old', secret: 's'.repeat(40000) }] };
+  const context = vm.createContext({
+    document, URL, console: { ...console, error() {} },
+    browser: {
+      tabs: { query: async () => [{ url: 'https://example.test/' }] },
+      storage: { local: { get: async () => ({ 'example.test': data }) } },
+    },
+  });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/xlsx.full.min.js'), 'utf8'), context);
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+  const { XLSX } = context;
+  context.XLSX = { utils: XLSX.utils, writeFile: book => written.push(XLSX.write(book, { type: 'array', bookType: 'xlsx' })) };
+  const click = () => document.getElementById('download-all-data').listeners.click[0]();
+  const status = document.getElementById('loading-progress');
+
+  await click();
+  assert.equal(written.length, 1);
+  data = { endpoints: [], params: [], secrets: [] };
+  await click();
+  assert.equal(written.length, 1);
+  assert.equal(status.textContent, 'There are no results to export.');
+  data = { endpoints: [{ endpoint: 'https://example.test/' }] };
+  context.XLSX.writeFile = () => { throw new Error('synthetic'); };
+  await click();
+  assert.equal(status.textContent, 'That action could not be completed.');
+  assert.equal(status.style.display, 'flex');
+});

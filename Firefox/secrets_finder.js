@@ -1,70 +1,43 @@
 (async function () {
-  const scripts = document.getElementsByTagName("script");
+  const { sources, unread } = await globalThis.plainviewPage;
+  delete globalThis.plainviewPage;
   const secretsRegex = [
     { "Slack Token": "(xox[p|b|o|a]-[0-9]{12}-[0-9]{12}-[0-9]{12}-[a-z0-9]{32})" },
     { "Amazon MWS Auth Token": "amzn\\.mws\\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" },
     { "AWS API Key": "AKIA[0-9A-Z]{16}" },
     { "Facebook Access Token": "EAACEdEose0cBA[0-9A-Za-z]+" },
-    { "Facebook OAuth": "[f|F][a|A][c|C][e|E][b|B][o|O][o|O][k|K].*['|\"][0-9a-f]{32}['|\"]" },
+    { "Facebook OAuth": "[fF][aA][cC][eE][bB][oO]{2}[kK].{0,40}?['\"][0-9a-f]{32}['\"]" },
     { "Generic API Key": "[aA][pP][iI]_?[kK][eE][yY].{0,40}?['\"][0-9a-zA-Z]{32,45}['\"]" },
     { "Google API Key": "AIza[0-9A-Za-z\\-_]{35}" },
-    { "Google User Content API Key": "[0-9]+-[0-9A-Za-z_]{32}\\.apps\\.googleusercontent\\.com" },
+    { "Google User Content API Key": "(?<![0-9])[0-9]{1,30}-[0-9A-Za-z_]{32}\\.apps\\.googleusercontent\\.com" },
     { "Google OAuth Access Token": "ya29\\.[0-9A-Za-z\\-_]+" },
-    { "Heroku API Key": "[h|H][e|E][r|R][o|O][k|K][u|U].*[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}" },
+    { "Heroku API Key": "[hH][eE][rR][oO][kK][uU].{0,40}?[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}" },
     { "PayPal Braintree Access Token": "access_token\\$production\\$[0-9a-z]{16}\\$[0-9a-f]{32}" },
     { "Stripe API Key": "sk_live_[0-9a-zA-Z]{24}" },
     { "Stripe Restricted API Key": "rk_live_[0-9a-zA-Z]{24}" },
-    { "Twitter Access Token": "[t|T][w|W][i|I][t|T][t|T][e|E][r|R].*[1-9][0-9]+-[0-9a-zA-Z]{40}" },
+    { "Twitter Access Token": "[tT][wW][iI][tT]{2}[eE][rR].{0,40}?[1-9][0-9]{1,20}-[0-9a-zA-Z]{40}" },
     { "Twitter OAuth": "[tT][wW][iI][tT]{2}[eE][rR].{0,40}?['\"][0-9a-zA-Z]{35,44}['\"]" }
   ]
   const baseUrl = extractDomain(window.location.origin)
-  const pageContent = document.documentElement.outerHTML;
   let secretsResults = new Set;
 
   // Stored results replace the set, so load them before adding new matches.
   await getDomainData(baseUrl);
+  const knownSecrets = new Set(Array.from(secretsResults, result => result.secret));
 
   function addSecret(secretToAdd) {
-    if (!isExist(secretToAdd.secret)) {
+    if (!knownSecrets.has(secretToAdd.secret)) {
+      knownSecrets.add(secretToAdd.secret);
       secretsResults.add({ name: secretToAdd.name, secret: secretToAdd.secret });
     }
   }
 
-  function fetchAndTestRegex(scriptSrc) {
-    fetch(scriptSrc)
-      .then(response => response.text())
-      .then(scriptContent => {
-        secretsRegex.forEach(regex => {
-          const pattern = new RegExp(Object.values(regex)[0], 'g');
-          const key = Object.keys(regex)[0];
-          const matches = scriptContent.matchAll(pattern);
-          for (const match of matches) {
-            addSecret({ name: key, secret: match[0] });
-          }
-        });
-      })
-      .catch(error => {
-        console.error("An error occurred while fetching:", scriptSrc, error);
-      });
-  }
-
-  for (let script of scripts) {
-    if (script.src) {
-      fetchAndTestRegex(script.src);
+  for (const regex of secretsRegex) {
+    const [name, source] = Object.entries(regex)[0];
+    const pattern = new RegExp(source, 'g');
+    for (const { text } of sources) {
+      for (const match of text.matchAll(pattern)) addSecret({ name, secret: match[0] });
     }
-  }
-
-  secretsRegex.forEach(regex => {
-    const pattern = new RegExp(Object.values(regex)[0], 'g');
-    const key = Object.keys(regex)[0];
-    const matches = pageContent.matchAll(pattern);
-    for (const match of matches) {
-      addSecret({ name: key, secret: match[0] });
-    }
-  });
-
-  function isExist(secret) {
-    return Array.from(secretsResults).some(result => result.secret === secret);
   }
 
   function writeResults() {
@@ -74,10 +47,7 @@
     return output;
   }
 
-  new Promise(resolve => setTimeout(resolve, 3000)).then(() => {
-    browser.runtime.sendMessage({ action: "returnSecrets", data: writeResults() });
-  });
-
+  browser.runtime.sendMessage({ action: "returnSecrets", data: writeResults(), unread });
 
   async function getDomainData(domain) {
     try {

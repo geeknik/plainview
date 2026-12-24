@@ -7,9 +7,7 @@ loadDataForCurrentDomain();
 async function loadDataForCurrentDomain() {
   try {
     const domain = await getCurrentTabDomain();
-    if (!domain) return;
-
-    const domainData = await getDomainData(domain);
+    const domainData = domain && await getDomainData(domain);
     if (domainData && (domainData.endpoints.length > 0 || domainData.secrets.length > 0 || domainData.params.length > 0)) {
       displayDataContainer();
       document.getElementById('clear-results').style.display = "block";
@@ -23,13 +21,7 @@ async function loadDataForCurrentDomain() {
     }
   } catch (error) {
     console.error('Error in loadDataForCurrentDomain:', error);
-  }
-}
-
-async function initializeDomainData(domain) {
-  const result = await getDomainData(domain);
-  if (!result) {
-    await setDomainData(domain, { 'endpoints': [], 'params': [], 'secrets': [] });
+    displayStartContainer();
   }
 }
 
@@ -71,101 +63,50 @@ function appendDataToDiv(dataObj, dataType) {
   }
 }
 
-//init
-document.getElementById('find-endpoints').addEventListener('click', async function () {
-  this.disabled = true;
-  document.getElementById('clear-results').disabled = true;
+document.getElementById('find-endpoints').addEventListener('click', function () { return runScan(this); });
+document.getElementById('scan-again').addEventListener('click', function () { return runScan(this); });
+
+async function runScan(button) {
+  const clear = document.getElementById('clear-results');
+  const progress = document.getElementById('loading-progress');
+  button.disabled = true;
+  clear.disabled = true;
   try {
-    // Update UI
     displayDataContainer();
-    document.getElementById('endpoints-loader').style.display = "flex";
-    document.getElementById('params-loader').style.display = "flex";
-    document.getElementById('secrets-loader').style.display = "flex";
-    document.getElementById('loading-progress').style.display = "flex";
-    document.getElementById('loading-progress').textContent = 'Still loading, please do not close the popup...';
-
-    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
-    if (tabs.length > 0 && /^https?:/.test(tabs[0].url || '')) {
-      const url = new URL(tabs[0].url);
-      const domain = url.hostname;
-      const tabId = tabs[0].id;
-
-      await initializeDomainData(domain);
-      completedResults.clear();
-      activeScan = { tabId, domain };
-
-      // Execute scripts separately
-      await executeEndpointFinder(tabId);
-
-      await waitForEndpointResults(tabId);
-
-      await executeSecretsFinder(tabId);
-
-      await waitForSecretsResults(tabId);
-
-      document.getElementById('scan-again').style.display = "block";
-    } else {
-      throw new Error('No supported active tab');
+    for (const type of ['endpoints', 'params', 'secrets']) {
+      document.getElementById(type + '-loader').style.display = 'flex';
+      document.getElementById(type + '-results').style.display = 'none';
     }
+    progress.style.display = 'flex';
+    progress.textContent = 'Still loading, please do not close the popup...';
+
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (!/^https?:/.test(tab?.url || '')) throw new Error('No supported active tab');
+    completedResults.clear();
+    activeScan = { tabId: tab.id, domain: new URL(tab.url).hostname };
+
+    // Run in sequence: both result handlers update the same stored record.
+    await executeEndpointFinder(tab.id);
+    await waitForEndpointResults(tab.id);
+    await executeSecretsFinder(tab.id);
+    await waitForSecretsResults(tab.id);
+
+    document.getElementById('scan-again').style.display = 'block';
   } catch (error) {
-    console.error('Error in find-endpoints event listener:', error);
-    document.getElementById('loading-progress').textContent = 'Scan could not complete on this page.';
+    console.error('Error in runScan:', error);
+    // Return to the saved results, or to the start screen if there are none.
+    await loadDataForCurrentDomain();
+    progress.textContent = 'Scan could not complete on this page.';
+    progress.style.display = 'flex';
   } finally {
     activeScan = null;
-    this.disabled = false;
-    document.getElementById('clear-results').disabled = false;
-    document.getElementById('endpoints-loader').style.display = 'none';
-    document.getElementById('params-loader').style.display = 'none';
-    document.getElementById('secrets-loader').style.display = 'none';
-  }
-});
-
-//scan again
-document.getElementById('scan-again').addEventListener('click', async function () {
-  this.disabled = true;
-  document.getElementById('clear-results').disabled = true;
-  try {
-    // Update UI
-    document.getElementById('endpoints-loader').style.display = "flex";
-    document.getElementById('params-loader').style.display = "flex";
-    document.getElementById('secrets-loader').style.display = "flex";
-    document.getElementById('loading-progress').style.display = "flex";
-    document.getElementById('loading-progress').textContent = 'Still loading, please do not close the popup...';
-    document.getElementById('endpoints-results').style.display = 'none';
-    document.getElementById('secrets-results').style.display = 'none';
-    document.getElementById('params-results').style.display = 'none';
-
-    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
-    if (tabs.length > 0 && /^https?:/.test(tabs[0].url || '')) {
-      const tabId = tabs[0].id;
-      completedResults.clear();
-      activeScan = { tabId, domain: new URL(tabs[0].url).hostname };
-
-      // Execute scripts separately
-      await executeEndpointFinder(tabId);
-
-      await waitForEndpointResults(tabId);
-
-      await executeSecretsFinder(tabId);
-
-      await waitForSecretsResults(tabId);
-
-      document.getElementById('scan-again').style.display = "block";
-    } else {
-      throw new Error('No supported active tab');
+    button.disabled = false;
+    clear.disabled = false;
+    for (const type of ['endpoints', 'params', 'secrets']) {
+      document.getElementById(type + '-loader').style.display = 'none';
     }
-  } catch (error) {
-    console.error('Error in find-endpoints event listener:', error);
-    document.getElementById('loading-progress').textContent = 'Scan could not complete on this page.';
-  } finally {
-    activeScan = null;
-    this.disabled = false;
-    document.getElementById('clear-results').disabled = false;
-    document.getElementById('endpoints-loader').style.display = 'none';
-    document.getElementById('params-loader').style.display = 'none';
-    document.getElementById('secrets-loader').style.display = 'none';
   }
-});
+}
 
 function waitForEndpointResults(tabId) {
   return waitForResult('returnResults', tabId);
@@ -202,7 +143,7 @@ function waitForResult(action, tabId) {
 async function executeEndpointFinder(tabId) {
   await browser.scripting.executeScript({
     target: { tabId: tabId },
-    files: ['endpoint_finder.js'],
+    files: ['page_source.js', 'endpoint_finder.js'],
   });
 }
 
@@ -227,12 +168,7 @@ document.getElementById('clear-results').addEventListener('click', async functio
     document.getElementById('endpoints-results').style.display = 'none';
     document.getElementById('secrets-results').style.display = 'none';
     document.getElementById('params-results').style.display = 'none';
-    document.getElementById('data-container').style.display = 'none';
-    document.getElementById('start-container').style.display = 'block';
-    document.getElementById('clear-results').style.display = 'none';
-    document.getElementById('download-all-data').style.display = 'none';
-    document.getElementById('footer').style.display = 'none';
-    rescan.style.display = 'none';
+    displayStartContainer();
     document.getElementById('loading-progress').style.display = 'none';
   } catch {
     console.error('Could not clear stored results');
@@ -335,9 +271,19 @@ async function handleReturnSecrets(request, domain) {
   }
   applyCurrentSearch('secrets');
 
-  document.getElementById('loading-progress').style.display = "none";
+  showUnreadScripts(request.unread);
   document.getElementById('secrets-loader').style.display = "none";
 
+}
+
+function showUnreadScripts(count) {
+  const progress = document.getElementById('loading-progress');
+  if (!Number.isInteger(count) || count < 1) {
+    progress.style.display = 'none';
+    return;
+  }
+  progress.textContent = `${count} script${count === 1 ? '' : 's'} could not be read, so results may be incomplete.`;
+  progress.style.display = 'flex';
 }
 
 function appendEndpointToResultsDiv(endpointObj, resultsDiv) {
@@ -443,5 +389,8 @@ function displayStartContainer() {
   document.getElementById('data-container').style.display = "none";
   document.getElementById('start-container').style.display = "block";
   document.getElementById('footer').style.display = "none";
+  for (const id of ['scan-again', 'clear-results', 'download-all-data']) {
+    document.getElementById(id).style.display = 'none';
+  }
 }
 
