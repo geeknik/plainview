@@ -53,6 +53,10 @@
         <button class="tab-button" data-tab="secrets">Secrets</button>
         <button class="tab-button" data-tab="params">Parameters</button>
       </div>
+      <label class="own-only-option">
+        <input type="checkbox" id="own-only">
+        <span id="own-only-label">Hide results from other sites' files</span>
+      </label>
 
       <!-- URLS Tab -->
       <div class="tab-content" id="endpoints">
@@ -176,6 +180,7 @@
       <div class="loading-progress" id="loading-progress" style="display: none; ">
         <p>Still loading, please don't close the page...</p>
       </div>
+      <button class="btn read-more" id="read-more" style="display: none; ">Read more files</button>
       <div id="copy-msg" class="copied"> Copied</div>
       <!-- <div id="copy-msg" style="display: none; "> Copied</div> -->
     </div>

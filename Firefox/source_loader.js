@@ -1,27 +1,33 @@
 // Collects everything a scan should read: the page, its frames, their scripts, and hidden code.
+// Later-loaded scripts and source maps each get their own `hiddenMs` and `bytes`.
 const LOAD_LIMITS = {
   scriptsMs: 8000,
   framesMs: 3000,
   hiddenMs: 10000,
   bytes: 50 * 1024 * 1024,
-  hiddenFiles: 200,
+  laterScripts: 200,
+  sourceMaps: 200,
   hiddenRounds: 4,
-  originalFiles: 5000,
+  originalFiles: 20000,
 };
 
 // Runs in the page or in the popup, so it must not use anything defined outside itself.
-// Returns one text for each URL, or null where a file could not be read.
+// Returns one text for each URL, null where a file could not be read, false where a limit stopped it
+// partway, or undefined where a limit was reached before it was requested. `codeOnly` is for hidden code:
+// a file that does not exist gives an empty text, and no more files are requested once `bytes` is reached.
 async function fetchTexts(urls, { timeMs, bytes, credentials, codeOnly }) {
   const signal = AbortSignal.timeout(Math.max(1, timeMs));
-  const texts = new Array(urls.length).fill(null);
+  const texts = new Array(urls.length).fill(undefined);
   let left = bytes;
+  let full = false;
   let next = 0;
 
   async function read(url) {
     const response = await fetch(url, { signal, credentials, ...(credentials === 'omit' && { referrerPolicy: 'no-referrer' }) });
     // Many sites answer a missing file with an HTML page.
     const isHtml = /^text\/html/i.test(response.headers.get('content-type') || '');
-    if (!response.ok || !response.body || (codeOnly && isHtml)) return null;
+    if (codeOnly && (response.status === 404 || response.status === 410 || (response.ok && isHtml))) return '';
+    if (!response.ok || !response.body) return null;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let text = '';
@@ -33,20 +39,21 @@ async function fetchTexts(urls, { timeMs, bytes, credentials, codeOnly }) {
       left -= value.length;
       if (left < 0) {
         left += used;
+        full = true;
         await reader.cancel();
-        return null;
+        return false;
       }
       text += decoder.decode(value, { stream: true });
     }
   }
 
   async function work() {
-    while (next < urls.length) {
+    while (next < urls.length && !signal.aborted && !(codeOnly && full)) {
       const index = next++;
       try {
         texts[index] = await read(urls[index]);
       } catch {
-        // Leave this file as unread.
+        texts[index] = signal.aborted ? false : null;
       }
     }
   }
@@ -70,7 +77,6 @@ async function loadSources(tab, onProgress) {
   const linkedFrames = documents.reduce((total, { childFrames }) => total + childFrames, 0);
 
   const allowed = await canReadOtherSites();
-  let bytes = LOAD_LIMITS.bytes;
 
   // The page reads its own site, with the user's session. The popup reads other sites, without it.
   async function readFiles(urls, options) {
@@ -78,36 +84,45 @@ async function loadSources(tab, onProgress) {
     const popupUrls = urls.filter(inPopup);
     const pageUrls = urls.filter(url => !inPopup(url));
     const [popupTexts, pageTexts] = await Promise.all([
-      popupUrls.length ? fetchTexts(popupUrls, { ...options, bytes, credentials: 'omit' }) : [],
-      pageUrls.length ? fetchInPage(target, pageUrls, { ...options, bytes, credentials: 'same-origin' }) : [],
+      popupUrls.length ? fetchTexts(popupUrls, { ...options, credentials: 'omit' }) : [],
+      pageUrls.length ? fetchInPage(target, pageUrls, { ...options, credentials: 'same-origin' }) : [],
     ]);
-    const texts = new Map([...popupUrls.map((url, i) => [url, popupTexts[i]]), ...pageUrls.map((url, i) => [url, pageTexts[i]])]);
-    for (const text of texts.values()) bytes = Math.max(0, bytes - (text?.length ?? 0));
-    return texts;
+    return new Map([...popupUrls.map((url, i) => [url, popupTexts[i]]), ...pageUrls.map((url, i) => [url, pageTexts[i]])]);
   }
 
   const bases = new Map();
   for (const { scripts, base } of documents) {
     for (const url of scripts) if (!bases.has(url)) bases.set(url, base);
   }
-  const texts = await readFiles([...bases.keys()], { timeMs: LOAD_LIMITS.scriptsMs });
-  const scripts = [...texts].filter(([, text]) => text !== null).map(([url, text]) => ({ url, text, base: bases.get(url) }));
+  const texts = await readFiles([...bases.keys()], { timeMs: LOAD_LIMITS.scriptsMs, bytes: LOAD_LIMITS.bytes });
+  const scripts = [...texts].filter(([, text]) => typeof text === 'string').map(([url, text]) => ({ url, text, base: bases.get(url) }));
   const unreadScripts = texts.size - scripts.length;
 
-  const hidden = await loadHiddenCode({ documents, scripts, seen: new Set(bases.keys()), readFiles, onProgress });
+  const pages = documents.map(({ source, url, html, base }) => ({ source, url: /^https?:/i.test(url) ? url : base, text: html, base }));
+  const readHiddenCode = createHiddenCodeReader({ pages, scripts, known: bases.keys(), readFiles });
 
-  return {
-    documents,
-    // Originals come first so that a result names the readable file rather than its bundle.
-    sources: [
-      ...documents.map(({ source, html, base }) => ({ source, text: html, base })),
-      ...hidden.originals,
-      ...[...scripts, ...hidden.scripts].map(({ url, text, base }) => ({ source: url, text, base })),
-    ],
-    unreadScripts,
-    unreadFrames: Math.max(0, linkedFrames - frames.length),
-    skippedFiles: hidden.skipped,
-  };
+  async function readBatch(known, onProgress) {
+    const { originals, found, ...counts } = await readHiddenCode(onProgress);
+    return {
+      documents,
+      // Originals come first so that a result names the readable file rather than its bundle.
+      sources: [...known.pages, ...originals, ...[...known.scripts, ...found].map(({ url, text, base }) => ({ source: url, url, text, base }))],
+      unreadScripts,
+      unreadFrames: Math.max(0, linkedFrames - frames.length),
+      ...counts,
+      loadMore,
+    };
+  }
+
+  // Continues where the last batch stopped, and returns only what is new.
+  async function loadMore(onProgress) {
+    // Same-site files are requested by the page in this tab, so it must still be the same site.
+    const { url } = await browser.tabs.get(tab.id);
+    if (!url || new URL(url).origin !== pageOrigin) throw new Error('The page has changed');
+    return readBatch({ pages: [], scripts: [] }, onProgress);
+  }
+
+  return readBatch({ pages, scripts }, onProgress);
 }
 
 async function fetchInPage(target, urls, options) {
@@ -132,55 +147,97 @@ async function readFrames(tabId) {
   }
 }
 
-async function loadHiddenCode({ documents, scripts, seen, readFiles, onProgress }) {
-  const deadline = Date.now() + LOAD_LIMITS.hiddenMs;
+// Reads code that the page did not load itself, in batches: later-loaded scripts, then source maps.
+// Whatever a batch does not reach stays waiting for the next one.
+function createHiddenCodeReader({ pages, scripts, known, readFiles }) {
   // Only contact sites that the page already loads code from.
-  const origins = new Set([...documents, ...scripts].map(({ url }) => new URL(url).origin));
-  const isNew = url => !seen.has(url) && origins.has(new URL(url).origin);
-  const found = [];
-  let skipped = 0;
-  let remaining = LOAD_LIMITS.hiddenFiles;
-
-  async function readNew(urls, kind) {
-    const fresh = [...new Set(urls)].filter(isNew);
-    const chosen = fresh.slice(0, remaining);
-    fresh.forEach(url => seen.add(url));
-    skipped += fresh.length - chosen.length;
-    remaining -= chosen.length;
-    if (!chosen.length || Date.now() >= deadline) return new Map();
-    onProgress(`Reading ${chosen.length} ${kind}${chosen.length === 1 ? '' : 's'}...`);
-    return readFiles(chosen, { timeMs: deadline - Date.now(), codeOnly: true });
-  }
-
-  const pages = documents.map(({ url, html, base }) => ({ url: /^https?:/i.test(url) ? url : base, text: html, base }));
+  const origins = new Set([...pages, ...scripts].map(({ url }) => new URL(url).origin));
+  const seen = new Set(known);
   const knownIds = new Set();
-  let latest = [...pages, ...scripts];
-  for (let round = 0; round < LOAD_LIMITS.hiddenRounds && latest.length; round++) {
-    latest.forEach(({ text }) => findChunkIds(text).forEach(id => knownIds.add(id)));
-    const wanted = new Map();
-    for (const script of [...pages, ...scripts, ...found]) {
-      for (const url of findScriptUrls(script, knownIds)) if (!wanted.has(url)) wanted.set(url, script.base);
-    }
-    const texts = await readNew(wanted.keys(), 'later-loaded script');
-    latest = [...texts].filter(([, text]) => text !== null).map(([url, text]) => ({ url, text, base: wanted.get(url) }));
-    found.push(...latest);
+  const code = [...pages, ...scripts];
+  let unsearched = [...code];
+  let unmapped = [...scripts];
+  // Each waiting address keeps the script that named it.
+  const waitingScripts = new Map();
+  const waitingMaps = new Map();
+  const postponed = new Set();
+  let unreadFiles = 0;
+
+  function addWaiting(waiting, url, namedBy) {
+    if (seen.has(url) || !origins.has(new URL(url).origin)) return;
+    seen.add(url);
+    waiting.set(url, namedBy);
   }
 
-  const maps = [];
-  const mapUrls = new Map();
-  for (const script of [...scripts, ...found]) {
-    const map = findSourceMap(script);
-    if (map?.text) maps.push({ text: map.text, name: script.url, base: script.base });
-    else if (map) mapUrls.set(map.url, script.base);
-  }
-  for (const [url, text] of await readNew(mapUrls.keys(), 'source map')) {
-    if (text !== null) maps.push({ text, name: url, base: mapUrls.get(url) });
-  }
-  const originals = [];
-  for (const { text, name, base } of maps) {
-    for (const file of readSourceMap(text, LOAD_LIMITS.originalFiles - originals.length)) {
-      originals.push({ source: `${file.name} (original source in ${name})`, text: file.text, base });
+  function searchForScripts() {
+    const idsBefore = knownIds.size;
+    unsearched.forEach(({ text }) => findChunkIds(text).forEach(id => knownIds.add(id)));
+    // A new chunk ID can complete a file name in code that was searched before.
+    for (const script of knownIds.size > idsBefore ? code : unsearched) {
+      for (const url of findScriptUrls(script, knownIds)) addWaiting(waitingScripts, url, script);
     }
+    unsearched = [];
   }
-  return { scripts: found, originals, skipped };
+
+  async function readWaiting(waiting, budget, kind, onProgress) {
+    const urls = [...waiting.keys()].slice(0, budget.files);
+    const timeMs = budget.deadline - Date.now();
+    if (!urls.length || timeMs <= 0) return [];
+    budget.files -= urls.length;
+    onProgress(`Reading ${urls.length} ${kind}${urls.length === 1 ? '' : 's'}...`);
+    const texts = await readFiles(urls, { timeMs, bytes: budget.bytes, codeOnly: true });
+    const read = [];
+    for (const url of urls) {
+      const text = texts.get(url);
+      if (text === false || text === undefined) budget.files = 0;
+      // Files that were not requested keep waiting. One that was stopped partway gets a second try.
+      if (text === undefined) continue;
+      if (text === false && !postponed.has(url)) {
+        postponed.add(url);
+        continue;
+      }
+      const namedBy = waiting.get(url);
+      waiting.delete(url);
+      if (typeof text !== 'string') unreadFiles++;
+      else if (text) {
+        budget.bytes = Math.max(0, budget.bytes - text.length);
+        read.push({ url, text, base: namedBy.base, namedBy });
+      }
+    }
+    return read;
+  }
+
+  return async function readBatch(onProgress) {
+    const createBudget = files => ({ files, bytes: LOAD_LIMITS.bytes, deadline: Date.now() + LOAD_LIMITS.hiddenMs });
+
+    const found = [];
+    const scriptBudget = createBudget(LOAD_LIMITS.laterScripts);
+    for (let round = 0; round < LOAD_LIMITS.hiddenRounds; round++) {
+      searchForScripts();
+      const read = await readWaiting(waitingScripts, scriptBudget, 'later-loaded script', onProgress);
+      if (!read.length) break;
+      found.push(...read);
+      code.push(...read);
+      unsearched = read;
+    }
+    searchForScripts();
+
+    const maps = [];
+    for (const script of [...unmapped, ...found]) {
+      const map = findSourceMap(script);
+      if (map?.text) maps.push({ text: map.text, name: script.url, script });
+      else if (map) addWaiting(waitingMaps, map.url, script);
+    }
+    unmapped = [];
+    const readMaps = await readWaiting(waitingMaps, createBudget(LOAD_LIMITS.sourceMaps), 'source map', onProgress);
+    maps.push(...readMaps.map(({ url, text, namedBy }) => ({ text, name: url, script: namedBy })));
+
+    const originals = [];
+    for (const { text, name, script } of maps) {
+      for (const file of readSourceMap(text, LOAD_LIMITS.originalFiles - originals.length)) {
+        originals.push({ source: `${file.name} (original source in ${name})`, url: script.url, text: file.text, base: script.base });
+      }
+    }
+    return { originals, found, unreadFiles, skippedScripts: waitingScripts.size, skippedMaps: waitingMaps.size };
+  };
 }

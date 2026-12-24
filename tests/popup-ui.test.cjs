@@ -12,12 +12,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function element() {
+  const classes = new Set();
   return {
+    classes,
     style: {},
     listeners: {},
     children: [],
     ownText: '',
-    classList: { add() {} },
+    classList: { add: name => classes.add(name), toggle: (name, on) => { on ? classes.add(name) : classes.delete(name); } },
     addEventListener(type, listener) {
       (this.listeners[type] ||= []).push(listener);
     },
@@ -264,13 +266,13 @@ function scanContext({ stored, loaded, granted = false }) {
     const line = document.getElementById('loading-progress');
     return line.style.display === 'none' ? '' : line.textContent;
   };
-  return { document, state, click, rows, status };
+  return { document, context, state, click, rows, status };
 }
 
 const loadedPage = (overrides = {}) => () => ({
   documents: [{ url: 'https://example.test/page', fields: [], source: 'HTML' }],
-  sources: [{ source: 'app.js', text: `"/new?id=1" "AKIA${'A'.repeat(16)}"`, base: 'https://example.test/page' }],
-  unreadScripts: 0, unreadFrames: 0, skippedFiles: 0, ...overrides,
+  sources: [{ source: 'app.js', url: 'https://example.test/app.js', text: `"/new?id=1" "AKIA${'A'.repeat(16)}"`, base: 'https://example.test/page' }],
+  unreadScripts: 0, unreadFrames: 0, unreadFiles: 0, skippedScripts: 0, skippedMaps: 0, ...overrides,
 });
 
 test('a scan saves once, adds to old results, and shows where each came from', async () => {
@@ -282,19 +284,91 @@ test('a scan saves once, adds to old results, and shows where each came from', a
   assert.deepEqual(rows('endpoints'), [['https://example.test/old'], ['https://example.test/new?id=1', 'Found in: app.js']]);
   assert.deepEqual(rows('params'), [['old'], ['id', 'Found in: app.js']]);
   assert.deepEqual(rows('secrets'), [['AWS API Key: ', 'AKIA' + 'A'.repeat(16), 'Found in: app.js']]);
-  assert.deepEqual(state.stored.params, [{ param: 'old' }, { param: 'id', source: 'app.js' }]);
+  assert.deepEqual(state.stored.params, [{ param: 'old' }, { param: 'id', source: 'app.js', external: false }]);
   assert.equal(status(), '');
 });
 
+test('results from other sites are marked and can be hidden, copied results included', async () => {
+  const vendor = { source: 'vendor.js', url: 'https://vendor.test/v.js', text: '"/checkout?cart=1"', base: 'https://example.test/page' };
+  const { document, context, state, click, rows } = scanContext({
+    loaded: () => { const page = loadedPage()(); page.sources.push(vendor); return page; },
+  });
+  const copied = [];
+  context.navigator = { clipboard: { writeText: async value => copied.push(value) } };
+  context.setTimeout = () => {};
+  load(context, 'dropdown.js');
+  await click('find-endpoints');
+
+  const results = document.getElementById('endpoints-results').children;
+  assert.deepEqual(rows('endpoints')[1], ['https://example.test/checkout?cart=1', 'Found in: vendor.js', 'Host uncertain: this path comes from another site\'s script.']);
+  assert.deepEqual(results.map(row => row.classes.has('external')), [false, true]);
+  assert.equal(document.getElementById('own-only-label').textContent, 'Hide results from other sites\' files (2)');
+
+  await click('copy-all');
+  const toggle = document.getElementById('own-only');
+  toggle.checked = true;
+  toggle.listeners.change[0].call(toggle);
+  assert.ok(document.getElementById('data-container').classes.has('own-only'));
+  await click('copy-all');
+  assert.deepEqual(copied, ['https://example.test/new?id=1\nhttps://example.test/checkout?cart=1', 'https://example.test/new?id=1']);
+  assert.equal(state.stored.endpoints.length, 2);
+});
+
 test('a scan reports what it could not read', async () => {
-  const loads = [{ unreadScripts: 2 }, { unreadFrames: 1 }, { unreadScripts: 1, unreadFrames: 3, skippedFiles: 5 }];
+  const loads = [{ unreadScripts: 2 }, { unreadFrames: 1 }, { unreadScripts: 1, unreadFiles: 2, unreadFrames: 3, skippedScripts: 5, skippedMaps: 1 }];
   const { click, status } = scanContext({ loaded: () => loadedPage(loads.shift())() });
   await click('find-endpoints');
   assert.equal(status(), '2 scripts could not be read, so results may be incomplete.');
   await click('scan-again');
   assert.equal(status(), '1 embedded frame could not be read, so results may be incomplete.');
   await click('scan-again');
-  assert.equal(status(), '1 script and 3 embedded frames could not be read, so results may be incomplete. 5 later-loaded files skipped to limit requests.');
+  assert.equal(status(), '1 script, 2 later-loaded files, and 3 embedded frames could not be read, so results may be incomplete. '
+    + '5 later-loaded scripts and 1 source map have not been read yet, to limit requests.');
+});
+
+test('Read more files adds to the results and disappears when nothing is left', async () => {
+  const more = { source: 'more.js', url: 'https://example.test/more.js', text: '"/more"', base: 'https://example.test/page' };
+  const batches = [
+    { sources: [more], skippedMaps: 0 },
+    { sources: [], skippedMaps: 0 },
+  ];
+  let active;
+  const loaded = loadedPage({ skippedScripts: 2, skippedMaps: 1, loadMore: async () => {
+    active = ['read-more', 'scan-again', 'clear-results'].map(id => document.getElementById(id).disabled);
+    return loadedPage(batches.shift())();
+  } });
+  const { document, state, click, rows, status } = scanContext({ loaded });
+  const button = document.getElementById('read-more');
+  await click('find-endpoints');
+  assert.equal(button.style.display, 'block');
+  assert.equal(button.textContent, 'Read more files (3)');
+
+  await click('read-more');
+  assert.deepEqual(active, [true, true, true]);
+  assert.deepEqual(['read-more', 'scan-again', 'clear-results'].map(id => document.getElementById(id).disabled), [false, false, false]);
+  assert.deepEqual(rows('endpoints'), [['https://example.test/new?id=1', 'Found in: app.js'], ['https://example.test/more', 'Found in: more.js']]);
+  assert.equal(state.loads, 1);
+  assert.equal(state.saves, 2);
+  assert.equal(button.style.display, 'none');
+  assert.equal(status(), '');
+});
+
+test('a failed Read more files keeps the results and says what to do', async () => {
+  const { document, state, click, rows, status } = scanContext({
+    loaded: loadedPage({ skippedScripts: 2, loadMore: async () => { throw new Error('moved'); } }),
+  });
+  await click('find-endpoints');
+  await click('read-more');
+  assert.equal(rows('endpoints').length, 1);
+  assert.equal(state.saves, 1);
+  assert.equal(status(), 'More files could not be read. Press Rescan to start again.');
+  assert.equal(document.getElementById('read-more').style.display, 'none');
+  assert.equal(document.getElementById('scan-again').disabled, false);
+});
+
+test('Google client IDs saved under the old name are relabelled', async () => {
+  const { context } = scanContext({ stored: { secrets: [{ name: 'Google User Content API Key', secret: 'x' }] }, loaded: loadedPage() });
+  assert.deepEqual(plain((await context.getDomainData('example.test')).secrets), [{ name: 'Google OAuth Client ID (public by design)', secret: 'x' }]);
 });
 
 test('allowing other sites hides the notice and rescans open results', async () => {
