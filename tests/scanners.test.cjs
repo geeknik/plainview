@@ -212,3 +212,59 @@ test('endpoint scanning stays fast on large and hostile input', async () => {
   assert.ok(data.length >= 20000);
   assert.ok(performance.now() - start < 2000);
 });
+
+async function secretsIn(html) {
+  return (await runScanner('secrets_finder.js', { url: `${ORIGIN}/`, html })).data;
+}
+
+// Samples are assembled here so that no credential-shaped text is stored in the repository.
+const rep = (char, count) => char.repeat(count);
+const uuid = [8, 4, 4, 4, 12].map(length => rep('a', length)).join('-');
+const pem = type => `-----BEGIN ${type}PRIVATE KEY-----\n${rep('A', 64)}\n${rep('B', 20)}==\n-----END ${type}PRIVATE KEY-----`;
+const formats = {
+  'AWS API Key': ['AKIA' + rep('A', 16), 'ASIA' + rep('B', 16)],
+  'GitHub Token': [...'pousr'].map(kind => `gh${kind}_${rep('a', 36)}`).concat(`github_pat_${rep('a', 22)}_${rep('b', 59)}`),
+  'Slack Token': [
+    ['xoxb', rep('1', 12), rep('2', 13), rep('c', 24)], ['xoxp', rep('1', 12), rep('2', 12), rep('3', 12), rep('d', 32)],
+    ['xoxe', '1', rep('e', 146)],
+  ].map(parts => parts.join('-')),
+  'JSON Web Token': [`eyJ${rep('a', 20)}.eyJ${rep('b', 20)}.${rep('c', 43)}`],
+  'Private Key': ['', 'RSA ', 'EC ', 'OPENSSH '].map(pem),
+  'Stripe API Key': ['sk_live_' + rep('a', 24), 'sk_live_' + rep('b', 99)],
+  'Stripe Restricted API Key': ['rk_live_' + rep('c', 99)],
+};
+
+for (const [name, samples] of Object.entries(formats)) {
+  test(`${name} formats are found whole`, async () => {
+    for (const secret of samples) assert.deepEqual(await secretsIn(`x="${secret}";`), [{ name, secret }]);
+  });
+}
+
+test('private keys written with escaped newlines are found', async () => {
+  const [{ name }, ...rest] = await secretsIn(JSON.stringify({ key: pem('') }));
+  assert.equal(name, 'Private Key');
+  assert.equal(rest.length, 0);
+});
+
+test('labelled credentials match hyphenated headers, lowercase UUIDs, and JSON in attributes', async () => {
+  const value = rep('f', 32);
+  assert.deepEqual(await secretsIn(`{"x-api-key":"${value}"}`), [{ name: 'Generic API Key', secret: `api-key":"${value}"` }]);
+  assert.deepEqual(await secretsIn(`<div data-c="{&quot;apiKey&quot;:&quot;${value}&quot;}">`),
+    [{ name: 'Generic API Key', secret: `apiKey":"${value}"` }]);
+  assert.deepEqual(await secretsIn(`heroku_key="${uuid}"`), [{ name: 'Heroku API Key', secret: `heroku_key="${uuid}` }]);
+});
+
+test('near misses are not reported as secrets', async () => {
+  assert.deepEqual(await secretsIn([
+    'ASIA' + rep('B', 17), 'xAKIA' + rep('A', 16), 'xoxb-your-token-here', 'ghp_short', 'eyJhbGciOi.not.jwt',
+    '-----BEGIN PRIVATE KEY-----', '-----BEGIN PUBLIC KEY-----', 'sk_live_short', uuid,
+  ].map(value => `"${value}"`).join(' ')), []);
+});
+
+test('secret scanning stays fast on repeated prefixes', async () => {
+  const html = ['eyJ', 'eyJ-', 'ghp_', 'xoxb-1-', 'sk_live_', '-----BEGIN PRIVATE KEY-----', 'ASIA', 'apikey', 'heroku', '1-']
+    .map(text => text.repeat(40000)).concat(`-----BEGIN PRIVATE KEY-----${rep('A', 500000)}`).join('\n');
+  const start = performance.now();
+  await secretsIn(html);
+  assert.ok(performance.now() - start < 3000);
+});

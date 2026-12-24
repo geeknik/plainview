@@ -13,7 +13,7 @@ Plainview is a Firefox extension for reviewing endpoints, secret-like strings, a
 - Keeps results in Firefox's local extension storage by **hostname**, so pages on the same host share results. Use **Clear** to remove the current host's data.
 - Lets you copy results or export CSV and XLSX files. Exports can contain full secret-like strings; handle them accordingly.
 
-Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The current scanner can miss data, and large pages or scripts may take longer to process.
+Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The current scanner can miss data. It waits up to eight seconds for a page's scripts, and Firefox can block it from reading scripts hosted on other sites. The popup tells you how many scripts it could not read.
 
 ## Install for local testing
 
