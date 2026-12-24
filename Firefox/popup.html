@@ -4,9 +4,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Document</title>
+  <title>Plainview</title>
   <link rel="stylesheet" href="style/main.css">
-  <link href="https://cdn.jsdelivr.net/npm/remixicon@3.5.0/fonts/remixicon.css" rel="stylesheet">
   <script lang="javascript" src="/xlsx.full.min.js"></script>
 </head>
 
@@ -14,25 +13,12 @@
 
   <div class="header">
     <div class="header-start">
-      <div class="logo">
-        <img src="imgs/logo2.png" alt="">
-      </div>
-      <p class="app-title">Teeto</p>
+      <p class="app-title">Plainview</p>
     </div>
     <div class="header-end">
-      <button class="btn" id="scan-again" style="display: none; " title="Scan Again">
-        <i class="ri-search-line"></i>
-        <!-- Scan -->
-      </button>
-      <button class="btn" id="download-all-data" style="display: none; " title="Download All Data">
-        <i class="ri-download-line"></i>
-        <!-- Download -->
-      </button>
-      <button class="btn" id="clear-results" style="display: none; " title="Delete">
-        <!-- <i class="ri-refresh-line"></i> -->
-        <i class="ri-delete-bin-3-line"></i>
-        <!-- Refresh -->
-      </button>
+      <button class="btn" id="scan-again" style="display: none; " title="Scan Again">Rescan</button>
+      <button class="btn" id="download-all-data" style="display: none; " title="Download All Data">Export</button>
+      <button class="btn" id="clear-results" style="display: none; " title="Delete">Clear</button>
     </div>
   </div>
 
@@ -41,7 +27,7 @@
     <div class="start-container" id="start-container">
       <div class="intro">
         <h1>Welcome</h1>
-        <p>Teeto is designed to enhance your penetration testing efforts.</p>
+        <p>It was in plain view. Review data exposed in client-side code.</p>
         <div class="intro-use">
           <h3>How to use:</h3>
           <ul>
@@ -79,25 +65,21 @@
           <div class="tab-header-end">
 
             <div id="dropdown-1" class="dropdown">
-              <div class="selected-option"><i class="ri-menu-3-line"></i></div>
+              <div class="selected-option">Menu</div>
               <div class="options-container">
 
                 <div id="copy-all">
-                  <i class="ri-file-copy-line"></i>
                   Copy All
                 </div>
 
                 <div id="export-all">
-                  <i class="ri-file-download-line"></i>
                   Download CSV
                 </div>
                 <div id="open-all-urls">
-                  <i class="ri-links-line"></i>
-                  Open All URLs
+                  Open up to 20 URLs
                 </div>
                 <div id="open-all-urls-query">
-                  <i class="ri-links-line"></i>
-                  Open All URLs with query
+                  Open up to 20 URLs with query
                 </div>
               </div>
             </div>
@@ -130,10 +112,9 @@
           <div class="tab-header-end">
 
             <div id="dropdown-2" class="dropdown">
-              <div class="selected-option"><i class="ri-menu-3-line"></i></div>
+              <div class="selected-option">Menu</div>
               <div class="options-container">
                 <div id="export-all-secrets">
-                  <i class="ri-file-download-line"></i>
                   Download CSV
                 </div>
               </div>
@@ -161,16 +142,14 @@
           <div class="tab-header-end">
 
             <div id="dropdown-3" class="dropdown">
-              <div class="selected-option"><i class="ri-menu-3-line"></i></div>
+              <div class="selected-option">Menu</div>
               <div class="options-container">
                 <div id="copy-params-query">
                   <!-- Options will be populated here -->
-                  <i class="ri-file-copy-line"></i>
                   Copy as query
                 </div>
                 <div id="copy-all-params">
                   <!-- Options will be populated here -->
-                  <i class="ri-file-copy-line"></i>
                   Copy All
                 </div>
               </div>
@@ -206,14 +185,7 @@
 
   <div class="footer" id="footer" style="display: none; ">
     <div class="footer-start">
-      <p>Teeto - 2024</p>
-    </div>
-    <div class="footer-end">
-
-      <a class="donate" href="https://www.buymeacoffee.com/dodirsec" target="_blank">
-        <p class="donate-img">☕</p>
-        Buy me a coffee
-      </a>
+      <p>Plainview · It was in plain view.</p>
     </div>
   </div>
 

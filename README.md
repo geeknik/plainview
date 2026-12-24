@@ -1,64 +1,37 @@
-<p align="center">
-  <img src="icons/icon-48.png" alt="Teeto Logo" />
-</p>
+# Plainview
 
-# TEETO: Web Application Data Scanner
+**It was in plain view.**
 
-## Overview
-Teeto is the ultimate web application scanning extension for Chrome and Firefox. Born out of the frustration of juggling multiple tools for endpoint, secret, and parameter identification, Teeto streamlines the process with a single click. With Teeto, users can effortlessly conduct full scans for embedded data, and conveniently download results for further analysis.
+Plainview is a Firefox extension for reviewing endpoints, secret-like strings, and parameter names already present in a page's HTML or client-side scripts. It is a Firefox-only fork of [Teeto](https://github.com/dodir-sec/teeto), named for the plain view doctrine and the investigator's practice of noticing evidence left in the open.
 
-## Features
-Teeto offers a range of functionalities tailored for developers and security enthusiasts:
-- **Web Page Scanning**: Automatically detects and lists endpoints, secrets, and parameters found in a web page.
-- **Interactive UI**: Results are neatly displayed in the extension's user interface for easy review.
-- **Cumulative Data Scanning**: Allows repeated scans across different sessions, accumulating and updating data.
-- **Tab-Specific Data Storage**: Maintains separate data sets for each tab, ensuring domain-specific organization.
-- **Data Export**: Provides options to download the found data or copy it to the clipboard for external use.
+## What it does
 
-## Installation
-To install Teeto on Chrome locally:
-1. Clone the repository from GitHub: `git clone [repository-url]`
-2. Open Chrome and navigate to `chrome://extensions/`
-3. Enable "Developer mode" at the top right corner.
-4. Click on "Load unpacked" and select the cloned Teeto directory.
-5. The Teeto icon should now appear in your browser toolbar.
+- Scans the active HTTP or HTTPS page when you press **Scan Page**.
+- Displays endpoints, secret-like matches, and parameters in the popup.
+- Keeps results in Firefox's local extension storage by **hostname**, so pages on the same host share results. Use **Clear** to remove the current host's data.
+- Lets you copy results or export CSV and XLSX files. Exports can contain full secret-like strings; handle them accordingly.
 
-To install Teeto on Firefox locally:
-1. Clone the repository from GitHub: `git clone [repository-url]`
-2. Open Chrome and navigate to `about:debugging`
-3. Click on "This Firefox" (or "This Nightly" on Firefox Nightly) on the left side of the page.
-4. Select all the files directly inside the "Firefox" folder and compress these files into a ZIP file. This is important because Firefox requires the ZIP to contain the extension files at the root level, not nested within a folder.
-5. Click on “Load Temporary Add-on…”: This option can be found at the top of the page. Use the dialog to open the ZIP file you created.
-6. The Teeto icon should now appear in your browser toolbar.
-   
-You can directly install Teeto from the Chrome or Mozilla Web Store: 
-- [TEETO on Chrome Web Store](https://chromewebstore.google.com/detail/jkonpljnfkapenfcfdhmilkbmnbalnml?hl=en-US&utm_source=ext_sidebar)
-- [TEETO on Mozilla Web Store](https://addons.mozilla.org/en-US/firefox/addon/teeto/)
+Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The current scanner can miss data, and large pages or scripts may take longer to process.
 
-## Usage
-Simply click on the Teeto icon in your browser toolbar and hit the 'Scan' button. Allow the extension to process the webpage data. Note: Do not close the extension during a scan as it may interrupt the process.
+## Install for local testing
 
-## Compatibility
-Teeto is currently compatible exclusively with Google Chrome. It is particularly well-suited for medium to small-scale web applications, considering its optimized performance in environments with a smaller number of files.
+Plainview currently targets **Firefox 142 or later**.
 
-## Troubleshooting
-In cases where Teeto seems to be stuck during a scan, particularly on webpages with a large number of files, consider refreshing the page or restarting the scan. This issue typically arises due to the intensive nature of the scanning process on content-rich sites.
+1. Clone this repository.
+2. In Firefox, open `about:debugging` and select **This Firefox**.
+3. Select **Load Temporary Add-on** and choose `Firefox/manifest.json` from the clone.
+4. Open a regular HTTP or HTTPS page, then select **Plainview** and press **Scan Page**.
 
-<!-- 
-## License
-[Include details about the license here. For example: This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.]
--->
+Temporary add-ons are removed when Firefox restarts. Firefox also restricts extensions on some browser and Mozilla pages. To check the source without installing it, run `web-ext lint --source-dir Firefox` and `node --test tests/*.test.cjs` from the repository root.
 
-## Contact
-For support or feedback, please contact dodir.sec@gmail.com
+## Privacy and scope
 
-<!-- 
-<sub>
-  <sup>
-    <strong>Disclaimer:</strong> Teeto is developed for educational and professional use to assist in the identification of potential security vulnerabilities within web applications. Users are urged to employ Teeto ethically and responsibly, with respect for privacy and in compliance with all applicable laws and regulations. The developers of Teeto assume no liability for misuse of this tool or any consequences that arise from its use in violation of ethical standards or legal statutes.
-  </sup>
-</sub>
+Plainview stores scan results locally in the browser until you clear them or remove the extension's data. It does not upload scan results to a Plainview service. A scan reads the active page and fetches scripts referenced by that page. Review or export only material you are authorized to handle.
 
-## Acknowledgements
-Special thanks to [Contributors/Supporters] for their contributions to this project.
--->
+## Licensing status
+
+The [Teeto GitHub repository](https://github.com/dodir-sec/teeto) has no license file, while its [Firefox Add-ons listing for version 1.1](https://addons.mozilla.org/en-US/firefox/addon/teeto/) names MPL 2.0. We [asked the copyright holders](https://github.com/dodir-sec/teeto/issues/1) to clarify the source license and whether they permit MIT relicensing of the Firefox code. **This repository is not currently offered under the MIT license.**
+
+## Upstream credit
+
+Plainview is based on the [Teeto Firefox extension](https://github.com/dodir-sec/teeto/tree/main/Firefox) by dodir-sec. This fork supports Firefox only.

@@ -1,11 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Teeto",
+  "name": "Plainview",
   "version": "1.1",
-  "description": "Your Web App Security Companion - Easily identify endpoints, secrets, and parameters.",
-  "icons": {
-    "48": "icons/icon-48.png"
-  },
+  "description": "It was in plain view. Review endpoints, secrets, and parameters exposed in client-side code.",
   "permissions": [
     "activeTab",
     "tabs",
@@ -16,24 +13,15 @@
     "extension_pages": "script-src 'self'; object-src 'self';"
   },
   "action": {
-    "default_popup": "popup.html",
-    "default_icon": {
-      "48": "icons/icon-48.png"
-    }
+    "default_popup": "popup.html"
   },
-  "background": {
-    "scripts": ["background.js"]
-  },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content_script.js"]
-    }
-  ],
   "browser_specific_settings": {
     "gecko": {
-      "id": "teeto@example.com",
-      "strict_min_version": "78.0"
+      "id": "plainview@geeknik.example",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   }
 }

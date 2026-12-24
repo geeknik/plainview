@@ -1,0 +1,145 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '..');
+
+function element() {
+  return {
+    style: {},
+    listeners: {},
+    classList: { add() {} },
+    addEventListener(type, listener) {
+      (this.listeners[type] ||= []).push(listener);
+    },
+    querySelector() { return element(); },
+    contains() { return false; },
+    appendChild() {},
+  };
+}
+
+function documentMock() {
+  const nodes = new Map();
+  const listeners = new Map();
+  return {
+    nodes,
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id);
+    },
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) { listeners.get(type)?.delete(listener); },
+    dispatchEvent(event) {
+      for (const listener of listeners.get(event.type) || []) listener(event);
+    },
+    createElement() { return element(); },
+  };
+}
+
+test('dropdown handlers use current storage without multiplying listeners', async () => {
+  const document = documentMock();
+  const copied = [];
+  let data = { endpoints: [{ endpoint: 'https://example.test/old' }], params: [], secrets: [] };
+  const browser = {
+    tabs: { query: async () => [{ url: 'https://example.test/' }] },
+    storage: { local: { get: async () => ({ 'example.test': data }) } },
+  };
+  const context = vm.createContext({
+    document, browser, URL, console,
+    navigator: { clipboard: { writeText: async value => copied.push(value) } },
+    setTimeout() {},
+  });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+
+  const copy = document.getElementById('copy-all');
+  assert.equal(copy.listeners.click.length, 1);
+  await copy.listeners.click[0]();
+  data = { endpoints: [{ endpoint: 'https://example.test/new' }], params: [], secrets: [] };
+  await copy.listeners.click[0]();
+  assert.deepEqual(copied, ['https://example.test/old', 'https://example.test/new']);
+  assert.equal(copy.listeners.click.length, 1);
+  assert.equal(document.getElementById('open-all-urls').listeners.click.length, 1);
+});
+
+test('CSV cells quote delimiters and neutralize spreadsheet formulas', () => {
+  const document = documentMock();
+  const context = vm.createContext({
+    document, URL, console,
+    browser: { tabs: { query: async () => [] }, storage: { local: { get: async () => ({}) } } },
+  });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+  assert.equal(context.escapeCsvCell('a,"b"'), '"a,""b"""');
+  assert.equal(context.escapeCsvCell('=HYPERLINK("https://example.test")'), '"\'=HYPERLINK(""https://example.test"")"');
+  assert.equal(context.escapeCsvCell('  +cmd'), '"\'  +cmd"');
+});
+
+test('bulk opening rejects unsafe URLs and limits tab creation', () => {
+  const opened = [];
+  const context = vm.createContext({
+    document: documentMock(), URL, console,
+    browser: {
+      tabs: { query: async () => [], create: ({ url }) => opened.push(url) },
+      storage: { local: { get: async () => ({}) } },
+    },
+  });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+  context.openAllUrls(Array.from({ length: 30 }, (_, i) => ({ endpoint: `https://example.test/${i}` })));
+  assert.equal(opened.length, 20);
+  context.openAllUrlsQuery([
+    { endpoint: 'javascript:alert(1)' },
+    { endpoint: 'not a URL' },
+    { endpoint: 'https://example.test/path' },
+  ], ['sample']);
+  assert.equal(opened.length, 21);
+  assert.equal(opened.at(-1), 'https://example.test/path?sample=PLAINVIEW1');
+});
+
+test('empty result messages replace stale stored values', async () => {
+  const document = documentMock();
+  let stored = {
+    endpoints: [{ endpoint: 'https://example.test/old' }],
+    params: ['old'],
+    secrets: [{ name: 'old', secret: 'old' }],
+  };
+  const listeners = [];
+  const browser = {
+    tabs: { query: async () => [{ id: 7, url: 'https://example.test/' }] },
+    storage: { local: {
+      get(_key, callback) { callback({ 'example.test': stored }); },
+      set(value, callback) { stored = value['example.test']; callback(); },
+    } },
+    runtime: { onMessage: {
+      addListener(listener) { listeners.push(listener); },
+      removeListener(listener) { listeners.splice(listeners.indexOf(listener), 1); },
+    } },
+  };
+  const context = vm.createContext({
+    document, browser, URL, console, setTimeout, clearTimeout,
+    CustomEvent: class CustomEvent {
+      constructor(type, options) { this.type = type; this.detail = options.detail; }
+    },
+  });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
+  await context.handleReturnResults({ data: [], params: [] }, 'example.test');
+  await context.handleReturnSecrets({ data: [] }, 'example.test');
+  assert.deepEqual(JSON.parse(JSON.stringify(stored)), { endpoints: [], params: [], secrets: [] });
+
+  vm.runInContext("activeScan = { tabId: 7, domain: 'example.test' }", context);
+  const wait = context.waitForResult('returnResults', 7);
+  const message = { action: 'returnResults', data: [{ endpoint: 'https://example.test/new' }], params: [] };
+  listeners[0](message, { tab: { id: 8 } });
+  assert.equal(stored.endpoints.length, 0);
+  listeners[0](message, { tab: { id: 7 } });
+  await wait;
+  assert.equal(stored.endpoints[0].endpoint, 'https://example.test/new');
+
+  listeners[0]({ action: 'returnSecrets', data: [{ name: 'sample', secret: 'synthetic' }] }, { tab: { id: 7 } });
+  await new Promise(resolve => setImmediate(resolve));
+  await context.waitForResult('returnSecrets', 7);
+  assert.equal(stored.secrets[0].secret, 'synthetic');
+});

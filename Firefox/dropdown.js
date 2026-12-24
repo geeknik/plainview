@@ -1,8 +1,5 @@
-document.addEventListener('scanCompleted', async function () {
-  initializeDropdowns(['dropdown-1', 'dropdown-2', 'dropdown-3']);
-  const domain = await getCurrentDomain();
-  setupDomainSpecificListeners(domain);
-});
+initializeDropdowns(['dropdown-1', 'dropdown-2', 'dropdown-3']);
+setupDomainSpecificListeners();
 
 async function getCurrentDomain() {
   try {
@@ -25,36 +22,27 @@ function initializeDropdowns(dropdownIds) {
   });
 }
 
-async function setupDomainSpecificListeners(domain) {
+async function withCurrentDomainData(callback) {
   try {
+    const domain = await getCurrentDomain();
+    if (!domain) return;
     const result = await browser.storage.local.get([domain]);
     const domainData = result[domain];
-    if (!domainData) {
-      console.error(`No data found for domain: ${domain}`);
-      return;
-    }
-
-    removeExistingListeners();
-
-    document.getElementById('copy-all').addEventListener('click', () => copyData(domainData.endpoints, e => e.endpoint));
-    document.getElementById('export-all').addEventListener('click', () => exportData(domainData.endpoints, ["Endpoint", "Source"], e => [e.endpoint, e.source]));
-    document.getElementById('export-all-secrets').addEventListener('click', () => exportData(domainData.secrets, ["Name", "Secret"], e => [e.name, e.secret]));
-    document.getElementById('copy-all-params').addEventListener('click', () => copyToClipboard(domainData.params.join('\n')));
-    document.getElementById('copy-params-query').addEventListener('click', () => copyParamsAsQuery(domainData.params));
-    document.getElementById('open-all-urls').addEventListener('click', () => openAllUrls(domainData.endpoints));
-    document.getElementById('open-all-urls-query').addEventListener('click', () => openAllUrlsQuery(domainData.endpoints, domainData.params));
-
-    document.getElementById('download-all-data').addEventListener('click', () => {
-      const data = {
-        endpoints: domainData.endpoints,
-        secrets: domainData.secrets,
-        params: domainData.params
-      };
-      downloadAllDataInXlsx(data, domain);
-    });
+    if (domainData) await callback(domainData, domain);
   } catch (error) {
-    console.error('Error setting up domain specific listeners: ', error);
+    console.error('Error using domain data: ', error);
   }
+}
+
+function setupDomainSpecificListeners() {
+  document.getElementById('copy-all').addEventListener('click', () => withCurrentDomainData(data => copyData(data.endpoints, e => e.endpoint)));
+  document.getElementById('export-all').addEventListener('click', () => withCurrentDomainData(data => exportData(data.endpoints, ["Endpoint", "Source"], e => [e.endpoint, e.source])));
+  document.getElementById('export-all-secrets').addEventListener('click', () => withCurrentDomainData(data => exportData(data.secrets, ["Name", "Secret"], e => [e.name, e.secret])));
+  document.getElementById('copy-all-params').addEventListener('click', () => withCurrentDomainData(data => copyToClipboard((data.params || []).join('\n'))));
+  document.getElementById('copy-params-query').addEventListener('click', () => withCurrentDomainData(data => copyParamsAsQuery(data.params)));
+  document.getElementById('open-all-urls').addEventListener('click', () => withCurrentDomainData(data => openAllUrls(data.endpoints)));
+  document.getElementById('open-all-urls-query').addEventListener('click', () => withCurrentDomainData(data => openAllUrlsQuery(data.endpoints, data.params)));
+  document.getElementById('download-all-data').addEventListener('click', () => withCurrentDomainData((data, domain) => downloadAllDataInXlsx(data, domain)));
 }
 
 function downloadAllDataInXlsx(data, domainName) {
@@ -85,20 +73,19 @@ function openAllUrls(endpoints) {
     console.error('Endpoints are not available or not in expected format.');
     return;
   }
-  endpoints.forEach(endpoint => {
-    browser.tabs.create({ url: endpoint.endpoint });
+  endpoints.slice(0, 20).forEach(endpoint => {
+    const url = getHttpUrl(endpoint.endpoint);
+    if (url) browser.tabs.create({ url: url.href });
   });
 }
 
-function removeExistingListeners() {
-  const elements = ['copy-all', 'export-all', 'export-all-secrets', 'copy-all-params', 'copy-params-query'];
-  elements.forEach(id => {
-    const element = document.getElementById(id);
-    if (element) {
-      const newElement = element.cloneNode(true);
-      element.parentNode.replaceChild(newElement, element);
-    }
-  });
+function getHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 function initializeDropdown(dropdown) {
@@ -131,11 +118,17 @@ function exportData(dataArray, headers, mapFunction) {
     console.error(`Data not found`);
     return;
   }
-  let csvContent = headers.join(",") + "\n";
+  let csvContent = headers.map(escapeCsvCell).join(",") + "\n";
   dataArray.forEach(item => {
-    csvContent += mapFunction(item).join(",") + "\n";
+    csvContent += mapFunction(item).map(escapeCsvCell).join(",") + "\n";
   });
   saveAs(new Blob([csvContent], { type: "text/csv;charset=utf-8" }), 'export.csv');
+}
+
+function escapeCsvCell(value) {
+  const text = String(value ?? '');
+  const safeText = /^[\s]*[=+@-]/.test(text) ? `'${text}` : text;
+  return `"${safeText.replace(/"/g, '""')}"`;
 }
 
 function copyParamsAsQuery(params) {
@@ -143,7 +136,7 @@ function copyParamsAsQuery(params) {
     console.error('Params are not available or not in expected format.');
     return;
   }
-  const queryString = params.map((param, index) => `${encodeURIComponent(param)}=TEETO${index + 1}`).join('&');
+  const queryString = params.map((param, index) => `${encodeURIComponent(param)}=PLAINVIEW${index + 1}`).join('&');
   copyToClipboard(queryString);
 }
 
@@ -162,6 +155,7 @@ function saveAs(blob, filename) {
   link.href = URL.createObjectURL(blob);
   link.download = filename;
   link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 
@@ -170,13 +164,11 @@ function openAllUrlsQuery(endpoints, params) {
     console.error('Endpoints or params are not available or not in expected format.');
     return;
   }
-  endpoints.forEach(endpoint => {
-    const url = new URL(endpoint.endpoint);
-    // const queryString = params.map((param, index) => `${encodeURIComponent(param)}=TEETO${index + 1}`).join('&');
-    // url.search = queryString;
-
+  endpoints.slice(0, 20).forEach(endpoint => {
+    const url = getHttpUrl(endpoint.endpoint);
+    if (!url) return;
     params.forEach((param, index) => {
-      url.searchParams.set(param, `TEETO${index + 1}`);
+      url.searchParams.set(param, `PLAINVIEW${index + 1}`);
     });
     browser.tabs.create({ url: url.href });
   });
