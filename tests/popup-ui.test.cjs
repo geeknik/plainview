@@ -110,8 +110,8 @@ test('empty result messages replace stale stored values', async () => {
   const browser = {
     tabs: { query: async () => [{ id: 7, url: 'https://example.test/' }] },
     storage: { local: {
-      get(_key, callback) { callback({ 'example.test': stored }); },
-      set(value, callback) { stored = value['example.test']; callback(); },
+      get: async () => ({ 'example.test': stored }),
+      set: async value => { stored = value['example.test']; },
     } },
     runtime: { onMessage: {
       addListener(listener) { listeners.push(listener); },
@@ -142,4 +142,46 @@ test('empty result messages replace stale stored values', async () => {
   await new Promise(resolve => setImmediate(resolve));
   await context.waitForResult('returnSecrets', 7);
   assert.equal(stored.secrets[0].secret, 'synthetic');
+});
+
+test('Clear preserves visible results when storage removal fails and blocks active scans', async () => {
+  const document = documentMock();
+  let stored = { endpoints: [{ endpoint: 'https://example.test/old' }], params: [], secrets: [] };
+  let removeCalls = 0;
+  let failRemoval = true;
+  const browser = {
+    tabs: { query: async () => [{ id: 7, url: 'https://example.test/' }] },
+    storage: { local: {
+      get: async () => ({ 'example.test': stored }),
+      set: async value => { stored = value['example.test']; },
+      remove: async () => {
+        removeCalls++;
+        if (failRemoval) throw new Error('synthetic storage failure');
+        stored = undefined;
+      },
+    } },
+    runtime: { onMessage: { addListener() {} } },
+  };
+  const context = vm.createContext({ document, browser, URL, console });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  const clear = document.getElementById('clear-results');
+  assert.equal(document.getElementById('data-container').style.display, 'block');
+
+  vm.runInContext("activeScan = { tabId: 7, domain: 'example.test' }", context);
+  await clear.listeners.click[0].call(clear);
+  assert.equal(removeCalls, 0);
+
+  vm.runInContext('activeScan = null', context);
+  await clear.listeners.click[0].call(clear);
+  assert.equal(removeCalls, 1);
+  assert.equal(document.getElementById('data-container').style.display, 'block');
+  assert.equal(document.getElementById('loading-progress').textContent, 'Could not clear results. Please try again.');
+
+  failRemoval = false;
+  await clear.listeners.click[0].call(clear);
+  assert.equal(removeCalls, 2);
+  assert.equal(stored, undefined);
+  assert.equal(document.getElementById('start-container').style.display, 'block');
+  assert.equal(document.getElementById('loading-progress').style.display, 'none');
 });

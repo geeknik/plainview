@@ -27,13 +27,9 @@ async function loadDataForCurrentDomain() {
 }
 
 async function initializeDomainData(domain) {
-  try {
-    const result = await getDomainData(domain);
-    if (!result) {
-      await setDomainData(domain, { 'endpoints': [], 'params': [], 'secrets': [] });
-    }
-  } catch (error) {
-    console.error('Error initializing domain data:', error);
+  const result = await getDomainData(domain);
+  if (!result) {
+    await setDomainData(domain, { 'endpoints': [], 'params': [], 'secrets': [] });
   }
 }
 
@@ -72,6 +68,7 @@ function appendDataToDiv(dataObj, dataType) {
 //init
 document.getElementById('find-endpoints').addEventListener('click', async function () {
   this.disabled = true;
+  document.getElementById('clear-results').disabled = true;
   try {
     // Update UI
     displayDataContainer();
@@ -110,6 +107,7 @@ document.getElementById('find-endpoints').addEventListener('click', async functi
   } finally {
     activeScan = null;
     this.disabled = false;
+    document.getElementById('clear-results').disabled = false;
     document.getElementById('endpoints-loader').style.display = 'none';
     document.getElementById('params-loader').style.display = 'none';
     document.getElementById('secrets-loader').style.display = 'none';
@@ -119,6 +117,7 @@ document.getElementById('find-endpoints').addEventListener('click', async functi
 //scan again
 document.getElementById('scan-again').addEventListener('click', async function () {
   this.disabled = true;
+  document.getElementById('clear-results').disabled = true;
   try {
     // Update UI
     document.getElementById('endpoints-loader').style.display = "flex";
@@ -155,6 +154,7 @@ document.getElementById('scan-again').addEventListener('click', async function (
   } finally {
     activeScan = null;
     this.disabled = false;
+    document.getElementById('clear-results').disabled = false;
     document.getElementById('endpoints-loader').style.display = 'none';
     document.getElementById('params-loader').style.display = 'none';
     document.getElementById('secrets-loader').style.display = 'none';
@@ -207,29 +207,36 @@ async function executeSecretsFinder(tabId) {
   });
 }
 
-document.getElementById('clear-results').addEventListener('click', function () {
-  browser.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-    if (tabs.length > 0) {
-      let url = new URL(tabs[0].url);
-      let domain = url.hostname;
+document.getElementById('clear-results').addEventListener('click', async function () {
+  if (this.disabled || activeScan) return;
+  this.disabled = true;
+  const rescan = document.getElementById('scan-again');
+  rescan.disabled = true;
+  try {
+    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+    if (!tabs.length || !/^https?:/.test(tabs[0].url || '')) return;
+    const domain = new URL(tabs[0].url).hostname;
+    await browser.storage.local.remove(domain);
 
-      // Delete the domain data completely
-      browser.storage.local.remove(domain, function () {
-        document.getElementById('endpoints-results').style.display = 'none';
-        document.getElementById('secrets-results').style.display = 'none';
-        document.getElementById('params-results').style.display = 'none';
-        document.getElementById('data-container').style.display = 'none';
-        document.getElementById('start-container').style.display = 'block';
-        document.getElementById('clear-results').style.display = "none";
-        document.getElementById('download-all-data').style.display = "none";
-        document.getElementById('footer').style.display = "none";
-        document.getElementById('scan-again').style.display = "none";
-        document.getElementById('loading-progress').style.display = "none";
-
-
-      });
-    }
-  });
+    document.getElementById('endpoints-results').style.display = 'none';
+    document.getElementById('secrets-results').style.display = 'none';
+    document.getElementById('params-results').style.display = 'none';
+    document.getElementById('data-container').style.display = 'none';
+    document.getElementById('start-container').style.display = 'block';
+    document.getElementById('clear-results').style.display = 'none';
+    document.getElementById('download-all-data').style.display = 'none';
+    document.getElementById('footer').style.display = 'none';
+    rescan.style.display = 'none';
+    document.getElementById('loading-progress').style.display = 'none';
+  } catch {
+    console.error('Could not clear stored results');
+    const progress = document.getElementById('loading-progress');
+    progress.textContent = 'Could not clear results. Please try again.';
+    progress.style.display = 'flex';
+  } finally {
+    this.disabled = false;
+    rescan.disabled = false;
+  }
 });
 
 browser.runtime.onMessage.addListener(function (request, sender) {
@@ -403,19 +410,11 @@ async function getCurrentTabDomain() {
 }
 
 async function getDomainData(domain) {
-  return new Promise(resolve => {
-    browser.storage.local.get([domain], result => {
-      resolve(result[domain]);
-    });
-  });
+  return (await browser.storage.local.get(domain))[domain];
 }
 
 async function setDomainData(domain, data) {
-  return new Promise(resolve => {
-    browser.storage.local.set({ [domain]: data }, () => {
-      resolve();
-    });
-  });
+  await browser.storage.local.set({ [domain]: data });
 }
 
 function displayNoDataFound(element, dataType) {
