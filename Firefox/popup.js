@@ -47,6 +47,12 @@ function loadDomainDataToUI(dataArray, dataType) {
     resultsDiv.style.alignItems = 'center';
     resultsDiv.style.justifyContent = 'center';
   }
+  applyCurrentSearch(dataType);
+}
+
+function applyCurrentSearch(dataType) {
+  const input = document.getElementById('search-' + dataType);
+  if (input.value) input.dispatchEvent(new Event('input'));
 }
 
 function appendDataToDiv(dataObj, dataType) {
@@ -279,6 +285,7 @@ async function handleReturnResults(request, domain) {
   } else {
     displayNoDataFound(resultsDiv, 'endpoints');
   }
+  applyCurrentSearch('endpoints');
 
   document.getElementById('params-loader').style.display = "none";
   document.getElementById('endpoints-loader').style.display = "none";
@@ -302,6 +309,7 @@ async function handleReturnParams(params) {
   uniqueParams.forEach(paramObj => {
     appendEndpointToParamsDiv(paramObj, paramsDiv);
   });
+  applyCurrentSearch('params');
 
   return uniqueParams;
 }
@@ -325,6 +333,7 @@ async function handleReturnSecrets(request, domain) {
   } else {
     displayNoDataFound(secretsDiv, 'secrets');
   }
+  applyCurrentSearch('secrets');
 
   document.getElementById('loading-progress').style.display = "none";
   document.getElementById('secrets-loader').style.display = "none";

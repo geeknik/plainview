@@ -10,13 +10,20 @@ function element() {
   return {
     style: {},
     listeners: {},
+    children: [],
+    ownText: '',
     classList: { add() {} },
     addEventListener(type, listener) {
       (this.listeners[type] ||= []).push(listener);
     },
+    dispatchEvent(event) {
+      for (const listener of this.listeners[event.type] || []) listener.call(this, { target: this });
+    },
+    set textContent(value) { this.ownText = String(value); this.children = []; },
+    get textContent() { return this.ownText + this.children.map(child => child.textContent).join(''); },
     querySelector() { return element(); },
     contains() { return false; },
-    appendChild() {},
+    appendChild(child) { this.children.push(child); },
   };
 }
 
@@ -184,4 +191,45 @@ test('Clear preserves visible results when storage removal fails and blocks acti
   assert.equal(stored, undefined);
   assert.equal(document.getElementById('start-container').style.display, 'block');
   assert.equal(document.getElementById('loading-progress').style.display, 'none');
+});
+
+test('existing search terms apply to replaced and restored results', async () => {
+  const document = documentMock();
+  document.querySelectorAll = selector => {
+    const match = /^#([a-z-]+) div$/.exec(selector);
+    return document.getElementById(match[1]).children;
+  };
+  let stored;
+  const browser = {
+    tabs: { query: async () => [{ id: 7, url: 'https://example.test/' }] },
+    storage: { local: {
+      get: async () => ({ 'example.test': stored }),
+      set: async value => { stored = value['example.test']; },
+    } },
+    runtime: { onMessage: { addListener() {} } },
+  };
+  const context = vm.createContext({
+    document, browser, URL, console,
+    Event: class Event { constructor(type) { this.type = type; } },
+  });
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
+  vm.runInContext(readFileSync(path.join(root, 'Firefox/search.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  for (const type of ['endpoints', 'params', 'secrets']) {
+    document.getElementById('search-' + type).value = 'new';
+  }
+
+  await context.handleReturnResults({
+    data: [{ endpoint: 'https://example.test/old' }, { endpoint: 'https://example.test/new' }],
+    params: ['old', 'new'],
+  }, 'example.test');
+  await context.handleReturnSecrets({
+    data: [{ name: 'old', secret: 'old' }, { name: 'new', secret: 'new' }],
+  }, 'example.test');
+  for (const type of ['endpoints', 'params', 'secrets']) {
+    assert.deepEqual(document.getElementById(type + '-results').children.map(row => row.style.display), ['none', '']);
+  }
+
+  context.loadDomainDataToUI(stored.endpoints, 'endpoints');
+  assert.deepEqual(document.getElementById('endpoints-results').children.map(row => row.style.display), ['none', '']);
 });
