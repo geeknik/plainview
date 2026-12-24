@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Plainview",
-  "version": "1.1",
+  "version": "2.0.0",
   "description": "It was in plain view. Review endpoints, secrets, and parameters exposed in client-side code.",
   "permissions": [
     "storage",
@@ -18,7 +18,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "plainview@geeknik.example",
+      "id": "plainview@geeknik.deepforkcyber.com",
       "strict_min_version": "142.0",
       "data_collection_permissions": {
         "required": ["none"]

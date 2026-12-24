@@ -6,6 +6,11 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 
+const load = (context, ...files) => files.forEach(file =>
+  vm.runInContext(readFileSync(path.join(root, 'Firefox', file), 'utf8'), context));
+const plain = value => JSON.parse(JSON.stringify(value));
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
 function element() {
   return {
     style: {},
@@ -61,7 +66,7 @@ test('dropdown handlers use current storage without multiplying listeners', asyn
     navigator: { clipboard: { writeText: async value => copied.push(value) } },
     setTimeout() {},
   });
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+  load(context, 'stored_results.js', 'dropdown.js');
 
   const copy = document.getElementById('copy-all');
   assert.equal(copy.listeners.click.length, 1);
@@ -79,7 +84,7 @@ test('CSV cells quote delimiters and neutralize spreadsheet formulas', () => {
     document, URL, console,
     browser: { tabs: { query: async () => [] }, storage: { local: { get: async () => ({}) } } },
   });
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+  load(context, 'stored_results.js', 'dropdown.js');
   assert.equal(context.escapeCsvCell('a,"b"'), '"a,""b"""');
   assert.equal(context.escapeCsvCell('=HYPERLINK("https://example.test")'), '"\'=HYPERLINK(""https://example.test"")"');
   assert.equal(context.escapeCsvCell('  +cmd'), '"\'  +cmd"');
@@ -94,7 +99,7 @@ test('bulk opening rejects unsafe URLs and limits tab creation', () => {
       storage: { local: { get: async () => ({}) } },
     },
   });
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+  load(context, 'stored_results.js', 'dropdown.js');
   context.openAllUrls(Array.from({ length: 30 }, (_, i) => ({ endpoint: `https://example.test/${i}` })));
   assert.equal(opened.length, 20);
   context.openAllUrlsQuery([
@@ -104,51 +109,6 @@ test('bulk opening rejects unsafe URLs and limits tab creation', () => {
   ], ['sample']);
   assert.equal(opened.length, 21);
   assert.equal(opened.at(-1), 'https://example.test/path?sample=PLAINVIEW1');
-});
-
-test('empty result messages replace stale stored values', async () => {
-  const document = documentMock();
-  let stored = {
-    endpoints: [{ endpoint: 'https://example.test/old' }],
-    params: ['old'],
-    secrets: [{ name: 'old', secret: 'old' }],
-  };
-  const listeners = [];
-  const browser = {
-    tabs: { query: async () => [{ id: 7, url: 'https://example.test/' }] },
-    storage: { local: {
-      get: async () => ({ 'example.test': stored }),
-      set: async value => { stored = value['example.test']; },
-    } },
-    runtime: { onMessage: {
-      addListener(listener) { listeners.push(listener); },
-      removeListener(listener) { listeners.splice(listeners.indexOf(listener), 1); },
-    } },
-  };
-  const context = vm.createContext({
-    document, browser, URL, console, setTimeout, clearTimeout,
-    CustomEvent: class CustomEvent {
-      constructor(type, options) { this.type = type; this.detail = options.detail; }
-    },
-  });
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
-  await context.handleReturnResults({ data: [], params: [] }, 'example.test');
-  await context.handleReturnSecrets({ data: [] }, 'example.test');
-  assert.deepEqual(JSON.parse(JSON.stringify(stored)), { endpoints: [], params: [], secrets: [] });
-
-  vm.runInContext("activeScan = { tabId: 7, domain: 'example.test' }", context);
-  const wait = context.waitForResult('returnResults', 7);
-  const message = { action: 'returnResults', data: [{ endpoint: 'https://example.test/new' }], params: [] };
-  listeners[0](message, { tab: { id: 8 } });
-  assert.equal(stored.endpoints.length, 0);
-  listeners[0](message, { tab: { id: 7 } });
-  await wait;
-  assert.equal(stored.endpoints[0].endpoint, 'https://example.test/new');
-
-  listeners[0]({ action: 'returnSecrets', data: [{ name: 'sample', secret: 'synthetic' }] }, { tab: { id: 7 } });
-  await new Promise(resolve => setImmediate(resolve));
-  await context.waitForResult('returnSecrets', 7);
-  assert.equal(stored.secrets[0].secret, 'synthetic');
 });
 
 test('Clear preserves visible results when storage removal fails and blocks active scans', async () => {
@@ -170,16 +130,16 @@ test('Clear preserves visible results when storage removal fails and blocks acti
     runtime: { onMessage: { addListener() {} } },
   };
   const context = vm.createContext({ document, browser, URL, console });
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
+  load(context, 'stored_results.js', 'popup.js');
   await new Promise(resolve => setImmediate(resolve));
   const clear = document.getElementById('clear-results');
   assert.equal(document.getElementById('data-container').style.display, 'block');
 
-  vm.runInContext("activeScan = { tabId: 7, domain: 'example.test' }", context);
+  vm.runInContext("activeScan = true", context);
   await clear.listeners.click[0].call(clear);
   assert.equal(removeCalls, 0);
 
-  vm.runInContext('activeScan = null', context);
+  vm.runInContext('activeScan = false', context);
   await clear.listeners.click[0].call(clear);
   assert.equal(removeCalls, 1);
   assert.equal(document.getElementById('data-container').style.display, 'block');
@@ -212,20 +172,19 @@ test('existing search terms apply to replaced and restored results', async () =>
     document, browser, URL, console,
     Event: class Event { constructor(type) { this.type = type; } },
   });
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
+  load(context, 'stored_results.js', 'popup.js');
   vm.runInContext(readFileSync(path.join(root, 'Firefox/search.js'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   for (const type of ['endpoints', 'params', 'secrets']) {
     document.getElementById('search-' + type).value = 'new';
   }
 
-  await context.handleReturnResults({
-    data: [{ endpoint: 'https://example.test/old' }, { endpoint: 'https://example.test/new' }],
+  stored = {
+    endpoints: [{ endpoint: 'https://example.test/old' }, { endpoint: 'https://example.test/new' }],
     params: ['old', 'new'],
-  }, 'example.test');
-  await context.handleReturnSecrets({
-    data: [{ name: 'old', secret: 'old' }, { name: 'new', secret: 'new' }],
-  }, 'example.test');
+    secrets: [{ name: 'old', secret: 'old' }, { name: 'new', secret: 'new' }],
+  };
+  context.showResults(await context.getDomainData('example.test'));
   for (const type of ['endpoints', 'params', 'secrets']) {
     assert.deepEqual(document.getElementById(type + '-results').children.map(row => row.style.display), ['none', '']);
   }
@@ -245,7 +204,7 @@ function popupContext({ stored, executeScript }) {
       runtime: { onMessage: { addListener() {} } },
     },
   });
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/popup.js'), 'utf8'), context);
+  load(context, 'stored_results.js', 'popup.js');
   return { context, document, display: id => document.getElementById(id).style.display };
 }
 
@@ -278,82 +237,73 @@ test('a failed rescan keeps saved results visible', async () => {
   assert.equal(document.getElementById('loading-progress').textContent, 'Scan could not complete on this page.');
 });
 
-// Runs a whole scan. The page reports `missing` scripts; `replies` maps URLs to response bodies.
-async function scanWithMissing({ missing, granted, replies = {} }) {
-  const fetched = [];
-  const injected = [];
-  const messages = [];
+// Runs whole scans of a page through the real scanners, with only the loading step replaced.
+function scanContext({ stored, loaded, granted = false }) {
   const document = documentMock();
-  const send = action => messages.forEach(listener => listener({ action, data: [], params: [] }, { tab: { id: 7 } }));
+  const state = { stored, saves: 0, loads: 0 };
   const context = vm.createContext({
-    document, URL, TextDecoder, AbortSignal, setTimeout, clearTimeout, console: { ...console, error() {} },
-    CustomEvent: class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } },
-    fetch: async (url, options) => {
-      fetched.push({ url, options });
-      if (!(url in replies)) throw new Error('synthetic');
-      return new Response(replies[url]);
-    },
+    document, URL, console: { ...console, error() {} },
+    loadSources: async () => { state.loads++; return loaded(); },
     browser: {
       tabs: { query: async () => [{ id: 7, url: 'https://example.test/page' }] },
       permissions: { contains: async () => granted, request: async () => (granted = true) },
-      storage: { local: { get: async () => ({}), set: async () => {} } },
-      runtime: { onMessage: { addListener: listener => messages.push(listener) } },
-      scripting: { executeScript: async ({ files, args }) => {
-        if (args) injected.push(...args[0]);
-        else if (files.includes('page_source.js')) return [{ result: missing }];
-        else send(files.includes('endpoint_finder.js') ? 'returnResults' : 'returnSecrets');
-        return [{}];
+      storage: { local: {
+        get: async () => (state.stored ? { 'example.test': state.stored } : {}),
+        set: async value => { state.saves++; state.stored = plain(value['example.test']); },
       } },
     },
   });
-  for (const file of ['other_sites.js', 'popup.js']) {
-    vm.runInContext(readFileSync(path.join(root, 'Firefox', file), 'utf8'), context);
-  }
-  await new Promise(resolve => setImmediate(resolve));
-  const scan = document.getElementById('find-endpoints');
-  await scan.listeners.click[0].call(scan);
-  const status = document.getElementById('loading-progress');
-  return { document, fetched, injected, message: status.style.display === 'none' ? '' : status.textContent };
+  load(context, 'stored_results.js', 'other_sites.js', 'endpoint_finder.js', 'secrets_finder.js', 'popup.js');
+  const click = async id => {
+    await settle();
+    const button = document.getElementById(id);
+    await button.listeners.click[0].call(button);
+  };
+  const rows = type => document.getElementById(type + '-results').children.map(row => row.children.map(child => child.textContent));
+  const status = () => {
+    const line = document.getElementById('loading-progress');
+    return line.style.display === 'none' ? '' : line.textContent;
+  };
+  return { document, state, click, rows, status };
 }
 
-const OTHER = 'https://cdn.test/app.js';
-const SAME = 'https://example.test/gone.js';
-
-test('scripts on other sites are counted, not fetched, without permission', async () => {
-  const { document, fetched, message } = await scanWithMissing({ missing: [OTHER, SAME], granted: false, replies: { [OTHER]: 'x' } });
-  assert.equal(fetched.length, 0);
-  assert.match(message, /^2 scripts could not be read/);
-  assert.equal(document.getElementById('other-sites').style.display, 'block');
+const loadedPage = (overrides = {}) => () => ({
+  documents: [{ url: 'https://example.test/page', fields: [], source: 'HTML' }],
+  sources: [{ source: 'app.js', text: `"/new?id=1" "AKIA${'A'.repeat(16)}"`, base: 'https://example.test/page' }],
+  unreadScripts: 0, unreadFrames: 0, skippedFiles: 0, ...overrides,
 });
 
-test('scripts on other sites are read without credentials once allowed', async () => {
-  const { document, fetched, injected, message } = await scanWithMissing({
-    missing: [OTHER, SAME, 'file:///etc/hosts', 'http://[bad'], granted: true, replies: { [OTHER]: 'const a = "caf\u00e9";' },
+test('a scan saves once, adds to old results, and shows where each came from', async () => {
+  const { state, click, rows, status } = scanContext({
+    stored: { endpoints: [{ endpoint: 'https://example.test/old' }], params: ['old'], secrets: [] }, loaded: loadedPage(),
   });
-  assert.deepEqual(fetched.map(({ url }) => url), [OTHER]);
-  assert.equal(fetched[0].options.credentials, 'omit');
-  assert.equal(fetched[0].options.referrerPolicy, 'no-referrer');
-  assert.ok(fetched[0].options.signal);
-  assert.deepEqual(JSON.parse(JSON.stringify(injected)), [{ source: OTHER, text: 'const a = "caf\u00e9";' }]);
-  assert.match(message, /^3 scripts could not be read/);
-  assert.equal(document.getElementById('other-sites').style.display, 'none');
+  await click('find-endpoints');
+  assert.equal(state.saves, 1);
+  assert.deepEqual(rows('endpoints'), [['https://example.test/old'], ['https://example.test/new?id=1', 'Found in: app.js']]);
+  assert.deepEqual(rows('params'), [['old'], ['id', 'Found in: app.js']]);
+  assert.deepEqual(rows('secrets'), [['AWS API Key: ', 'AKIA' + 'A'.repeat(16), 'Found in: app.js']]);
+  assert.deepEqual(state.stored.params, [{ param: 'old' }, { param: 'id', source: 'app.js' }]);
+  assert.equal(status(), '');
 });
 
-test('scripts on other sites share a size limit', async () => {
-  const big = 'x'.repeat(30 * 1024 * 1024);
-  const { injected, message } = await scanWithMissing({
-    missing: [OTHER, OTHER + '?2'], granted: true, replies: { [OTHER]: big, [OTHER + '?2']: big },
-  });
-  assert.equal(injected.length, 1);
-  assert.match(message, /^1 script could not be read/);
+test('a scan reports what it could not read', async () => {
+  const loads = [{ unreadScripts: 2 }, { unreadFrames: 1 }, { unreadScripts: 1, unreadFrames: 3, skippedFiles: 5 }];
+  const { click, status } = scanContext({ loaded: () => loadedPage(loads.shift())() });
+  await click('find-endpoints');
+  assert.equal(status(), '2 scripts could not be read, so results may be incomplete.');
+  await click('scan-again');
+  assert.equal(status(), '1 embedded frame could not be read, so results may be incomplete.');
+  await click('scan-again');
+  assert.equal(status(), '1 script and 3 embedded frames could not be read, so results may be incomplete. 5 later-loaded files skipped to limit requests.');
 });
 
 test('allowing other sites hides the notice and rescans open results', async () => {
-  const { document, fetched } = await scanWithMissing({ missing: [OTHER], granted: false, replies: { [OTHER]: 'x' } });
-  await document.getElementById('allow-other-sites').listeners.click[0]();
+  const { document, state, click } = scanContext({ loaded: loadedPage() });
+  await click('find-endpoints');
+  assert.equal(document.getElementById('other-sites').style.display, 'block');
+  await click('allow-other-sites');
   assert.equal(document.getElementById('other-sites').style.display, 'none');
-  assert.deepEqual(fetched.map(({ url }) => url), [OTHER]);
-  assert.equal(document.getElementById('loading-progress').style.display, 'none');
+  assert.equal(state.loads, 2);
 });
 
 // Firefox gives access to the clicked tab through optional_host_permissions, so activeTab is not needed.
@@ -376,7 +326,7 @@ test('spreadsheet export shortens oversized cells and explains empty or failed e
     },
   });
   vm.runInContext(readFileSync(path.join(root, 'Firefox/xlsx.full.min.js'), 'utf8'), context);
-  vm.runInContext(readFileSync(path.join(root, 'Firefox/dropdown.js'), 'utf8'), context);
+  load(context, 'stored_results.js', 'dropdown.js');
   const { XLSX } = context;
   context.XLSX = { utils: XLSX.utils, writeFile: book => written.push(XLSX.write(book, { type: 'array', bookType: 'xlsx' })) };
   const click = () => document.getElementById('download-all-data').listeners.click[0]();
