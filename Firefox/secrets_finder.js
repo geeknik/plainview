@@ -13,6 +13,9 @@ const secretPatterns = {
   "Google OAuth Access Token": /ya29\.[0-9A-Za-z\-_]+/g,
   "Heroku API Key": /heroku.{0,40}?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
   "JSON Web Token": /(?<![\w-])eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g,
+  "Mapbox Secret Token": /(?<![\w.-])sk\.eyJ[\w-]{10,}\.[\w-]{20,}/g,
+  "Mapbox Temporary Token": /(?<![\w.-])tk\.eyJ[\w-]{10,}\.[\w-]{20,}/g,
+  "Mapbox Public Token (public by design)": /(?<![\w.-])pk\.eyJ[\w-]{10,}\.[\w-]{20,}/g,
   "PayPal Braintree Access Token": /access_token\$production\$[0-9a-z]{16}\$[0-9a-f]{32}/g,
   "Private Key": /-----BEGIN (?:[A-Z]{2,12} )?PRIVATE KEY-----[0-9A-Za-z+\/=\s\\]{40,8000}-----END (?:[A-Z]{2,12} )?PRIVATE KEY-----/g,
   "Stripe API Key": /sk_live_[0-9a-zA-Z]{24,}/g,
@@ -21,11 +24,13 @@ const secretPatterns = {
   "Twitter OAuth": /twitter.{0,40}?['"][0-9a-z]{35,44}['"]/gi,
 };
 
-function findSecrets({ sources }, stored) {
+function findSecrets({ sources, documents }, stored) {
+  const pageSite = siteOf(documents[0].url);
   const secrets = collectResults(stored.secrets, ({ secret }) => secret);
   for (const [name, pattern] of Object.entries(secretPatterns)) {
-    for (const { source, text } of sources) {
-      for (const [secret] of text.matchAll(pattern)) secrets.add({ name, secret, source });
+    for (const { source, url, text } of sources) {
+      const external = siteOf(url) !== pageSite;
+      for (const [secret] of text.matchAll(pattern)) secrets.add({ name, secret, source, external });
     }
   }
   return secrets.list().sort((a, b) => a.name.localeCompare(b.name));

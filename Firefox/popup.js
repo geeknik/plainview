@@ -27,6 +27,8 @@ function showResults(domainData) {
     document.getElementById(id).style.display = 'block';
   }
   for (const type of ['endpoints', 'secrets', 'params']) loadDomainDataToUI(domainData[type], type);
+  const external = Object.values(domainData).flat().filter(result => result.external).length;
+  document.getElementById('own-only-label').textContent = `Hide results from other sites' files (${external})`;
 }
 
 function loadDomainDataToUI(dataArray, dataType) {
@@ -150,12 +152,21 @@ function showUnread({ unreadScripts, unreadFrames, skippedFiles }) {
   progress.style.display = notes.length ? 'flex' : 'none';
 }
 
-function appendSource({ source }, element) {
-  if (!source) return;
+// The page's style sheet hides `external` rows while the filter is on, so it works together with search.
+document.getElementById('own-only').addEventListener('change', function () {
+  document.getElementById('data-container').classList.toggle('own-only', this.checked);
+});
+
+function appendSource({ source, external, uncertain }, element) {
+  if (external) element.classList.add('external');
+  if (source) appendNote(`Found in: ${source}`, element);
+  if (uncertain) appendNote("Host uncertain: this path comes from another site's script.", element);
+}
+
+function appendNote(text, element) {
   const line = document.createElement('p');
   line.className = 'result-source';
-  line.textContent = `Found in: ${source}`;
-  line.title = source;
+  line.textContent = text;
   element.appendChild(line);
 }
 

@@ -100,9 +100,9 @@ async function loadSources(tab, onProgress) {
     documents,
     // Originals come first so that a result names the readable file rather than its bundle.
     sources: [
-      ...documents.map(({ source, html, base }) => ({ source, text: html, base })),
+      ...documents.map(({ source, url, html, base }) => ({ source, url: /^https?:/i.test(url) ? url : base, text: html, base })),
       ...hidden.originals,
-      ...[...scripts, ...hidden.scripts].map(({ url, text, base }) => ({ source: url, text, base })),
+      ...[...scripts, ...hidden.scripts].map(({ url, text, base }) => ({ source: url, url, text, base })),
     ],
     unreadScripts,
     unreadFrames: Math.max(0, linkedFrames - frames.length),
@@ -170,16 +170,16 @@ async function loadHiddenCode({ documents, scripts, seen, readFiles, onProgress 
   const mapUrls = new Map();
   for (const script of [...scripts, ...found]) {
     const map = findSourceMap(script);
-    if (map?.text) maps.push({ text: map.text, name: script.url, base: script.base });
-    else if (map) mapUrls.set(map.url, script.base);
+    if (map?.text) maps.push({ text: map.text, name: script.url, url: script.url, base: script.base });
+    else if (map) mapUrls.set(map.url, script);
   }
   for (const [url, text] of await readNew(mapUrls.keys(), 'source map')) {
-    if (text !== null) maps.push({ text, name: url, base: mapUrls.get(url) });
+    if (text !== null) maps.push({ text, name: url, url: mapUrls.get(url).url, base: mapUrls.get(url).base });
   }
   const originals = [];
-  for (const { text, name, base } of maps) {
+  for (const { text, name, url, base } of maps) {
     for (const file of readSourceMap(text, LOAD_LIMITS.originalFiles - originals.length)) {
-      originals.push({ source: `${file.name} (original source in ${name})`, text: file.text, base });
+      originals.push({ source: `${file.name} (original source in ${name})`, url, text: file.text, base });
     }
   }
   return { scripts: found, originals, skipped };

@@ -11,10 +11,14 @@ Plainview is a Firefox extension for reviewing endpoints, secret-like strings, a
 - Scans the active HTTP or HTTPS page when you press **Scan Page**.
 - Displays endpoints, secret-like matches, and parameters in the popup, with the file each one was found in.
 - Reads code that is easy to miss: embedded frames, scripts the page only loads later, and the original files inside source maps.
+- Marks a path as **Host uncertain** when another site's script names it without a host, because that script may send it somewhere else.
+- Can hide results from other sites' files. Copying, exporting, and opening URLs then leave them out too.
 - Keeps results in Firefox's local extension storage by **hostname**, so pages on the same host share results. Use **Clear** to remove the current host's data.
 - Lets you copy results or export CSV and XLSX files. Exports can contain full secret-like strings; handle them accordingly.
 
 Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The current scanner can miss data. It waits up to eight seconds for a page's scripts, and it reads scripts hosted on other sites only if you allow that. The popup tells you how many scripts and embedded frames it could not read.
+
+Files count as the site's own when they share its registered domain, such as `static.example.com` for `www.example.com`. A site's own code can also live on a separate content delivery domain, so check the hidden results before you rule anything out.
 
 ## Install for local testing
 

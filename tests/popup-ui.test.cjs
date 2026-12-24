@@ -12,12 +12,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function element() {
+  const classes = new Set();
   return {
+    classes,
     style: {},
     listeners: {},
     children: [],
     ownText: '',
-    classList: { add() {} },
+    classList: { add: name => classes.add(name), toggle: (name, on) => { on ? classes.add(name) : classes.delete(name); } },
     addEventListener(type, listener) {
       (this.listeners[type] ||= []).push(listener);
     },
@@ -264,12 +266,12 @@ function scanContext({ stored, loaded, granted = false }) {
     const line = document.getElementById('loading-progress');
     return line.style.display === 'none' ? '' : line.textContent;
   };
-  return { document, state, click, rows, status };
+  return { document, context, state, click, rows, status };
 }
 
 const loadedPage = (overrides = {}) => () => ({
   documents: [{ url: 'https://example.test/page', fields: [], source: 'HTML' }],
-  sources: [{ source: 'app.js', text: `"/new?id=1" "AKIA${'A'.repeat(16)}"`, base: 'https://example.test/page' }],
+  sources: [{ source: 'app.js', url: 'https://example.test/app.js', text: `"/new?id=1" "AKIA${'A'.repeat(16)}"`, base: 'https://example.test/page' }],
   unreadScripts: 0, unreadFrames: 0, skippedFiles: 0, ...overrides,
 });
 
@@ -282,8 +284,34 @@ test('a scan saves once, adds to old results, and shows where each came from', a
   assert.deepEqual(rows('endpoints'), [['https://example.test/old'], ['https://example.test/new?id=1', 'Found in: app.js']]);
   assert.deepEqual(rows('params'), [['old'], ['id', 'Found in: app.js']]);
   assert.deepEqual(rows('secrets'), [['AWS API Key: ', 'AKIA' + 'A'.repeat(16), 'Found in: app.js']]);
-  assert.deepEqual(state.stored.params, [{ param: 'old' }, { param: 'id', source: 'app.js' }]);
+  assert.deepEqual(state.stored.params, [{ param: 'old' }, { param: 'id', source: 'app.js', external: false }]);
   assert.equal(status(), '');
+});
+
+test('results from other sites are marked and can be hidden, copied results included', async () => {
+  const vendor = { source: 'vendor.js', url: 'https://vendor.test/v.js', text: '"/checkout?cart=1"', base: 'https://example.test/page' };
+  const { document, context, state, click, rows } = scanContext({
+    loaded: () => { const page = loadedPage()(); page.sources.push(vendor); return page; },
+  });
+  const copied = [];
+  context.navigator = { clipboard: { writeText: async value => copied.push(value) } };
+  context.setTimeout = () => {};
+  load(context, 'dropdown.js');
+  await click('find-endpoints');
+
+  const results = document.getElementById('endpoints-results').children;
+  assert.deepEqual(rows('endpoints')[1], ['https://example.test/checkout?cart=1', 'Found in: vendor.js', 'Host uncertain: this path comes from another site\'s script.']);
+  assert.deepEqual(results.map(row => row.classes.has('external')), [false, true]);
+  assert.equal(document.getElementById('own-only-label').textContent, 'Hide results from other sites\' files (2)');
+
+  await click('copy-all');
+  const toggle = document.getElementById('own-only');
+  toggle.checked = true;
+  toggle.listeners.change[0].call(toggle);
+  assert.ok(document.getElementById('data-container').classes.has('own-only'));
+  await click('copy-all');
+  assert.deepEqual(copied, ['https://example.test/new?id=1\nhttps://example.test/checkout?cart=1', 'https://example.test/new?id=1']);
+  assert.equal(state.stored.endpoints.length, 2);
 });
 
 test('a scan reports what it could not read', async () => {

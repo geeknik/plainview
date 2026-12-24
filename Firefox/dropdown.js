@@ -27,16 +27,22 @@ async function withCurrentDomainData(callback) {
     const domain = await getCurrentDomain();
     if (!domain) return;
     const domainData = await getDomainData(domain);
-    if (domainData) await callback(domainData, domain);
+    if (domainData) await callback(withoutHidden(domainData), domain);
   } catch (error) {
     console.error('Error using domain data: ', error);
     showStatus('That action could not be completed.');
   }
 }
 
+// Copying, exporting, and opening follow the "own files" filter.
+function withoutHidden(domainData) {
+  if (!document.getElementById('own-only').checked) return domainData;
+  return Object.fromEntries(Object.entries(domainData).map(([type, results]) => [type, results.filter(({ external }) => !external)]));
+}
+
 function setupDomainSpecificListeners() {
   document.getElementById('copy-all').addEventListener('click', () => withCurrentDomainData(data => copyData(data.endpoints, e => e.endpoint)));
-  document.getElementById('export-all').addEventListener('click', () => withCurrentDomainData(data => exportData(data.endpoints, ["Endpoint", "Source"], e => [e.endpoint, e.source])));
+  document.getElementById('export-all').addEventListener('click', () => withCurrentDomainData(data => exportData(data.endpoints, ["Endpoint", "Source", "Host uncertain"], e => [e.endpoint, e.source, e.uncertain ? 'yes' : ''])));
   document.getElementById('export-all-secrets').addEventListener('click', () => withCurrentDomainData(data => exportData(data.secrets, ["Name", "Secret", "Source"], e => [e.name, e.secret, e.source])));
   document.getElementById('copy-all-params').addEventListener('click', () => withCurrentDomainData(data => copyData(data.params, e => e.param)));
   document.getElementById('copy-params-query').addEventListener('click', () => withCurrentDomainData(data => copyParamsAsQuery(data.params.map(e => e.param))));
@@ -62,7 +68,7 @@ function downloadAllDataInXlsx(data, domainName) {
   let workbook = XLSX.utils.book_new();
 
   if (data.endpoints && data.endpoints.length > 0) {
-    let wsEndpoints = XLSX.utils.json_to_sheet(data.endpoints.map(({ endpoint, source }) => ({ endpoint: fitCell(endpoint), source: fitCell(source) })));
+    let wsEndpoints = XLSX.utils.json_to_sheet(data.endpoints.map(({ endpoint, source, uncertain }) => ({ endpoint: fitCell(endpoint), source: fitCell(source), 'host uncertain': uncertain ? 'yes' : '' })));
     XLSX.utils.book_append_sheet(workbook, wsEndpoints, 'Endpoints');
   }
 

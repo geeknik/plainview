@@ -31,14 +31,14 @@ function scan({ stored = {}, scripts = {}, ...page }) {
   const document = { ...readPage(page), source: 'HTML' };
   const loaded = {
     documents: [document],
-    sources: [{ source: 'HTML', text: document.html, base: document.base },
-      ...Object.entries(scripts).map(([source, text]) => ({ source, text, base: document.base }))],
+    sources: [{ source: 'HTML', url: document.url, text: document.html, base: document.base },
+      ...Object.entries(scripts).map(([source, text]) => ({ source, url: source, text, base: document.base }))],
   };
   const known = { endpoints: [], params: [], secrets: [], ...stored };
   return plain({ ...context.findEndpoints(loaded, known), secrets: context.findSecrets(loaded, known) });
 }
 
-const withoutSource = results => results.map(({ source, ...result }) => result);
+const withoutSource = results => results.map(({ source, external, uncertain, ...result }) => result);
 const runScanner = async (file, page) => {
   const { endpoints, params, secrets } = scan(page);
   return file === 'endpoint_finder.js'
@@ -241,17 +241,78 @@ test('secret scanning stays fast on repeated prefixes', async () => {
   assert.ok(performance.now() - start < 3000);
 });
 
-test('results name their first source, and rescans fill in missing ones', () => {
+test('results name their source, and rescans refresh results saved by older versions', () => {
   const app = 'https://example.test/app.js';
   const { endpoints, params, secrets } = scan({
     url: `${ORIGIN}/?page=1`, html: '"/both" "/old"', fields: [{ name: 'field' }],
     scripts: { [app]: `"/both" "/script?id=1" "${KEY}"` },
-    stored: { endpoints: [{ endpoint: `${ORIGIN}/old` }, { endpoint: `${ORIGIN}/gone`, source: 'x.js' }], params: [{ param: 'id' }] },
+    stored: { endpoints: [{ endpoint: `${ORIGIN}/old`, source: 'older' }, { endpoint: `${ORIGIN}/gone`, source: 'x.js' }], params: [{ param: 'id' }] },
+  });
+  const own = { external: false };
+  assert.deepEqual(endpoints, [
+    { endpoint: `${ORIGIN}/old`, source: 'HTML', ...own }, { endpoint: `${ORIGIN}/gone`, source: 'x.js' },
+    { endpoint: `${ORIGIN}/both`, source: 'HTML', ...own }, { endpoint: `${ORIGIN}/script?id=1`, source: app, ...own },
+  ]);
+  assert.deepEqual(params, [{ param: 'id', source: app, ...own }, { param: 'field', source: 'Form field in HTML', ...own },
+    { param: 'page', source: 'Page address', ...own }]);
+  assert.deepEqual(secrets, [{ name: 'AWS API Key', secret: KEY, source: app, ...own }]);
+});
+
+test('paths from other sites are marked, unless the site itself also uses them', () => {
+  const vendor = 'https://cdn.vendor.test/v.js';
+  const { endpoints } = scan({
+    url: 'https://www.example.test/', html: '',
+    scripts: {
+      [vendor]: '"/checkout" "/shared" "https://api.vendor.test/v1"',
+      'https://static.example.test/own.js': '"/own" "/shared"',
+    },
   });
   assert.deepEqual(endpoints, [
-    { endpoint: `${ORIGIN}/old`, source: 'HTML' }, { endpoint: `${ORIGIN}/gone`, source: 'x.js' },
-    { endpoint: `${ORIGIN}/both`, source: 'HTML' }, { endpoint: `${ORIGIN}/script?id=1`, source: app },
+    { endpoint: 'https://www.example.test/checkout', source: vendor, external: true, uncertain: true },
+    { endpoint: 'https://www.example.test/shared', source: 'https://static.example.test/own.js', external: false },
+    { endpoint: 'https://api.vendor.test/v1', source: vendor, external: true },
+    { endpoint: 'https://www.example.test/own', source: 'https://static.example.test/own.js', external: false },
   ]);
-  assert.deepEqual(params, [{ param: 'id', source: app }, { param: 'field', source: 'Form field in HTML' }, { param: 'page', source: 'Page address' }]);
-  assert.deepEqual(secrets, [{ name: 'AWS API Key', secret: KEY, source: app }]);
+});
+
+test('sites are compared by registered domain', () => {
+  const context = vm.createContext({ URL });
+  load(context, 'endpoint_finder.js');
+  const same = (a, b) => context.siteOf(`https://${a}/`) === context.siteOf(`https://${b}/`);
+  for (const [a, b] of [['www.mapbox.com', 'static-assets.mapbox.com'], ['a.shop.co.uk', 'b.shop.co.uk'], ['127.0.0.1', '127.0.0.1:81'], ['localhost', 'localhost:3000']]) {
+    assert.ok(same(a, b), `${a} ${b}`);
+  }
+  for (const [a, b] of [['www.mapbox.com', 'cdn.weglot.com'], ['a.co.uk', 'b.co.uk'], ['10.0.0.1', '11.0.0.1'], ['notmapbox.com', 'mapbox.com'], ['[::1]', '[::2]']]) {
+    assert.ok(!same(a, b), `${a} ${b}`);
+  }
+});
+
+test('pieces of code are not endpoints', async () => {
+  // Taken from a real export: regular expression flags, replacement patterns, and bare placeholders.
+  assert.deepEqual(await endpointsIn('"/g," "/gi," "/$" "/$1" "/$s" "/${d}" "/${y}/${b}/${h}" "/${pt(ye[$])}" "https://${host}"'), []);
+  const kept = ['/v4/${id}.json', '/styles/v1${h.path}', '/account/$1', '/x,y', '/users/${id}', '/odata/Users(', '/matrix/1,', '/e'];
+  assert.deepEqual(await endpointsIn(kept.map(value => `"${value}"`).join(' ')), kept.map(value => ORIGIN + value));
+});
+
+test('a rescan removes code pieces saved by older versions', () => {
+  const saved = ['/g,', '/$1', '/${y}/${b}', '/kept'].map(path => ({ endpoint: ORIGIN + path }));
+  const { endpoints } = scan({ url: ORIGIN, stored: { endpoints: [...saved, { endpoint: 'https://${this.region}.${e}' }] } });
+  assert.deepEqual(endpoints, [{ endpoint: `${ORIGIN}/kept` }]);
+});
+
+test('a full address settles an uncertain host', () => {
+  const [path, full] = ['https://a.vendor.test/1.js', 'https://b.other.test/2.js'];
+  const { endpoints } = scan({
+    url: 'https://www.example.test/', scripts: { [path]: '"/shared"', [full]: '"https://www.example.test/shared"' },
+  });
+  assert.deepEqual(endpoints, [{ endpoint: 'https://www.example.test/shared', source: full, external: true }]);
+});
+
+test('Mapbox tokens are found and labelled by kind', async () => {
+  const token = kind => `${kind}.eyJ${rep('a', 40)}.${rep('b', 22)}`;
+  const names = { sk: 'Mapbox Secret Token', tk: 'Mapbox Temporary Token', pk: 'Mapbox Public Token (public by design)' };
+  for (const [kind, name] of Object.entries(names)) {
+    assert.deepEqual(await secretsIn(`"https://api.mapbox.com/x?access_token=${token(kind)}#1/2"`), [{ name, secret: token(kind) }]);
+  }
+  assert.deepEqual(await secretsIn(`"task.eyJ${rep('a', 40)}.${rep('b', 22)}" "sk.eyJshort.x" "sk.test"`), []);
 });
