@@ -42,7 +42,7 @@ function withoutHidden(domainData) {
 
 function setupDomainSpecificListeners() {
   document.getElementById('copy-all').addEventListener('click', () => withCurrentDomainData(data => copyData(data.endpoints, e => e.endpoint)));
-  document.getElementById('export-all').addEventListener('click', () => withCurrentDomainData(data => exportData(data.endpoints, ["Endpoint", "Source", "Host uncertain"], e => [e.endpoint, e.source, e.uncertain ? 'yes' : ''])));
+  document.getElementById('export-all').addEventListener('click', () => withCurrentDomainData(data => exportData(data.endpoints, ["Endpoint", "Source", "Address uncertain"], e => [e.endpoint, e.source, e.uncertain ? 'yes' : ''])));
   document.getElementById('export-all-secrets').addEventListener('click', () => withCurrentDomainData(data => exportData(data.secrets, ["Name", "Secret", "Source"], e => [e.name, e.secret, e.source])));
   document.getElementById('copy-all-params').addEventListener('click', () => withCurrentDomainData(data => copyData(data.params, e => e.param)));
   document.getElementById('copy-params-query').addEventListener('click', () => withCurrentDomainData(data => copyParamsAsQuery(data.params.map(e => e.param))));
@@ -68,7 +68,7 @@ function downloadAllDataInXlsx(data, domainName) {
   let workbook = XLSX.utils.book_new();
 
   if (data.endpoints && data.endpoints.length > 0) {
-    let wsEndpoints = XLSX.utils.json_to_sheet(data.endpoints.map(({ endpoint, source, uncertain }) => ({ endpoint: fitCell(endpoint), source: fitCell(source), 'host uncertain': uncertain ? 'yes' : '' })));
+    let wsEndpoints = XLSX.utils.json_to_sheet(data.endpoints.map(({ endpoint, source, uncertain }) => ({ endpoint: fitCell(endpoint), source: fitCell(source), 'address uncertain': uncertain ? 'yes' : '' })));
     XLSX.utils.book_append_sheet(workbook, wsEndpoints, 'Endpoints');
   }
 

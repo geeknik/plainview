@@ -10,6 +10,10 @@ function findScriptUrls(script, knownIds) {
   for (const [, , path] of text.matchAll(/\b(?:import\s{0,5}\(?|from)\s{0,5}(["'`])((?:\.{0,2}\/|https?:\/\/)[^\s"'`<>\\]{1,500}?\.m?js(?:\?[^\s"'`<>\\]{0,200})?)\1/g)) {
     addUrl(urls, path, url);
   }
+  // new URL("x.js", import.meta.url) is relative to the script as well.
+  for (const [, , path] of text.matchAll(/\bURL\(\s{0,5}(["'`])([^\s"'`<>\\]{1,500}?\.m?js(?:\?[^\s"'`<>\\]{0,200})?)\1\s{0,5},[^()]{0,20}\bimport\.meta\.url/g)) {
+    addUrl(urls, path, url);
+  }
   // Workers and imported scripts are relative to the page.
   for (const [, , path] of text.matchAll(/(?:Worker|importScripts|\.register)\(\s{0,5}(["'`])([^\s"'`<>\\]{1,500}?\.m?js(?:\?[^\s"'`<>\\]{0,200})?)\1/g)) {
     addUrl(urls, path, base);

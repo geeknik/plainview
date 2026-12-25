@@ -202,7 +202,7 @@ document.getElementById('own-only').addEventListener('change', function () {
 function appendSource({ source, external, uncertain }, element) {
   if (external) element.classList.add('external');
   if (source) appendNote(`Found in: ${source}`, element);
-  if (uncertain) appendNote("Host uncertain: this path comes from another site's script.", element);
+  if (uncertain) appendNote('Address uncertain: the real host or the start of the path may differ.', element);
 }
 
 function appendNote(text, element) {

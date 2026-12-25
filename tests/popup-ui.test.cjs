@@ -255,7 +255,7 @@ function scanContext({ stored, loaded, granted = false }) {
       } },
     },
   });
-  load(context, 'stored_results.js', 'other_sites.js', 'endpoint_finder.js', 'secrets_finder.js', 'popup.js');
+  load(context, 'stored_results.js', 'other_sites.js', 'readable_text.js', 'endpoint_finder.js', 'secrets_finder.js', 'popup.js');
   const click = async id => {
     await settle();
     const button = document.getElementById(id);
@@ -300,7 +300,7 @@ test('results from other sites are marked and can be hidden, copied results incl
   await click('find-endpoints');
 
   const results = document.getElementById('endpoints-results').children;
-  assert.deepEqual(rows('endpoints')[1], ['https://example.test/checkout?cart=1', 'Found in: vendor.js', 'Host uncertain: this path comes from another site\'s script.']);
+  assert.deepEqual(rows('endpoints')[1], ['https://example.test/checkout?cart=1', 'Found in: vendor.js', 'Address uncertain: the real host or the start of the path may differ.']);
   assert.deepEqual(results.map(row => row.classes.has('external')), [false, true]);
   assert.equal(document.getElementById('own-only-label').textContent, 'Hide results from other sites\' files (2)');
 

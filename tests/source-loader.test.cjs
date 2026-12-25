@@ -34,8 +34,8 @@ async function loadPage({ documents = [page()], files = {}, allowed = false, fra
         return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted'))));
       }
       if (file === undefined) return new Response('missing', { status: 404 });
-      const { text = file, status = 200, type = 'text/javascript' } = file;
-      return new Response(text, { status, headers: { 'content-type': type } });
+      const { text = file, status = 200, type = 'text/javascript', headers = {} } = file;
+      return new Response(text, { status, headers: { 'content-type': type, ...headers } });
     },
     browser: { tabs: { get: async () => ({ url: tabUrl() }) }, scripting: { executeScript: async ({ target, func, args }) => {
       if (func) {
@@ -97,6 +97,8 @@ test('script addresses resolve against the right place', () => {
     [`${SITE}/js/a.js`, `${SITE}/b.js`, `${SITE}/js/c.mjs`]);
   assert.deepEqual(scriptUrls('new Worker("work.js");x="/static/d.js?v=1";y="/static/e.js";z="/node_modules/f.js";w="g.js"'),
     [`${SITE}/work.js`, `${SITE}/static/e.js`]);
+  assert.deepEqual(scriptUrls('new Worker(new URL("w.js",import.meta.url));new URL(`v.js`,``+import.meta.url).href;new URL("n.js",x)'),
+    [`${SITE}/js/w.js`, `${SITE}/js/v.js`]);
   assert.deepEqual(scriptUrls('"static/chunks/h-1.js"', `${CDN}/x/_next/static/chunks/main.js`), [`${CDN}/x/_next/static/chunks/h-1.js`]);
   assert.deepEqual(scriptUrls('t.p="/app/";t.u=e=>"js/"+{1:"i"}[e]+".js"'), [`${SITE}/app/js/i.js`]);
   assert.deepEqual(scriptUrls('t.u=e=>"js/"+{1:"j"}[e]+".js"'), [`${SITE}/js/j.js`]);
@@ -296,4 +298,17 @@ test('no more files are requested once a limit is reached, and one huge file doe
   assert.deepEqual([read, batch.skippedScripts, batch.unreadFiles], [39, 0, 1]);
   assert.equal(requested.filter(url => url === names[0]).length, 2);
   assert.equal(requested.filter(url => url === names[39]).length, 1);
+});
+
+test('a source map named only by the server is read', async () => {
+  const script = `${SITE}/js/a.js`;
+  const map = JSON.stringify({ version: 3, sources: ['src/a.ts'], sourcesContent: ['original'] });
+  const { sources, urls, documents } = await loadPage({
+    // The browser also lists what an earlier scan read.
+    documents: [page({ scripts: [script], requests: [`${SITE}/js/a.js.map`, `${SITE}/api/x`] })],
+    files: { [script]: { text: 'code', headers: { sourcemap: 'a.js.map' } }, [`${SITE}/js/a.js.map`]: map },
+  });
+  assert.deepEqual(urls, [script, `${SITE}/js/a.js.map`]);
+  assert.ok(sources.some(({ text }) => text === 'original'));
+  assert.deepEqual(documents[0].requests, [`${SITE}/api/x`]);
 });

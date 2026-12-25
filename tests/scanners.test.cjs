@@ -11,23 +11,25 @@ const load = (context, ...files) => files.forEach(file =>
 const plain = value => JSON.parse(JSON.stringify(value));
 
 // Reads a synthetic document the way the extension does in each frame.
-function readPage({ url, html = '', fields = [], baseURI = url }) {
+// `shadow` is the content of a web component, and `entries` are the requests that the browser recorded.
+function readPage({ url, html = '', fields = [], baseURI = url, shadow, entries = [] }) {
+  const query = (fields, hosts) => selector => {
+    if (selector === '*') return hosts;
+    return selector.startsWith('script') ? [] : fields.map(field => ({ type: 'text', getAttribute: () => field.name, ...field }));
+  };
+  const hosts = shadow ? [{ openOrClosedShadowRoot: { innerHTML: shadow.html, querySelectorAll: query(shadow.fields, []) } }] : [];
   const context = vm.createContext({
     window: { location: new URL(url), length: 0 },
-    document: {
-      baseURI,
-      documentElement: { outerHTML: html },
-      querySelectorAll: selector => (selector.startsWith('script') ? []
-        : fields.map(field => ({ type: 'text', getAttribute: () => field.name, ...field }))),
-    },
+    performance: { getEntriesByType: () => entries.map(([initiatorType, name]) => ({ initiatorType, name })) },
+    document: { baseURI, documentElement: { outerHTML: html }, querySelectorAll: query(fields, hosts) },
   });
   return vm.runInContext(readFileSync(path.join(root, 'Firefox/page_source.js'), 'utf8'), context);
 }
 
 // Scans one document plus any scripts, given as { url: text }.
 function scan({ stored = {}, scripts = {}, ...page }) {
-  const context = vm.createContext({ URL });
-  load(context, 'endpoint_finder.js', 'secrets_finder.js');
+  const context = vm.createContext({ URL, atob });
+  load(context, 'readable_text.js', 'endpoint_finder.js', 'secrets_finder.js');
   const document = { ...readPage(page), source: 'HTML' };
   const loaded = {
     documents: [document],
@@ -174,7 +176,7 @@ test('parameters exclude fragments and template code, and include fields outside
     url: `${ORIGIN}/?page=1#section`, html: '`/p?tab#frag` `/#/route?hash=/a?nested=1` `/t?${name}=1&ok=${a&&b}`',
     fields: [{ name: 'loose' }, { name: 'go', type: 'submit' }, { name: '' }, { name: 'tab' }],
   });
-  assert.deepEqual(params, ['tab', 'hash', 'ok', 'loose', 'page']);
+  assert.deepEqual(params, ['tab', 'hash', 'ok', 'loose', 'go', 'page']);
 });
 
 test('endpoint scanning stays fast on large and hostile input', async () => {
@@ -276,8 +278,8 @@ test('paths from other sites are marked, unless the site itself also uses them',
 });
 
 test('sites are compared by registered domain', () => {
-  const context = vm.createContext({ URL });
-  load(context, 'endpoint_finder.js');
+  const context = vm.createContext({ URL, atob });
+  load(context, 'readable_text.js', 'endpoint_finder.js');
   const same = (a, b) => context.siteOf(`https://${a}/`) === context.siteOf(`https://${b}/`);
   for (const [a, b] of [['www.mapbox.com', 'static-assets.mapbox.com'], ['a.shop.co.uk', 'b.shop.co.uk'], ['127.0.0.1', '127.0.0.1:81'], ['localhost', 'localhost:3000']]) {
     assert.ok(same(a, b), `${a} ${b}`);
@@ -327,11 +329,99 @@ test('an original file replaces its bundle as the source', () => {
   const { endpoints } = scan({
     url: ORIGIN, scripts: { 'https://example.test/app.js': '"/x"' }, stored: {},
   });
-  const context = vm.createContext({ URL });
-  load(context, 'endpoint_finder.js');
+  const context = vm.createContext({ URL, atob });
+  load(context, 'readable_text.js', 'endpoint_finder.js');
   const again = context.findEndpoints({
     documents: [{ url: ORIGIN, base: ORIGIN, fields: [], source: 'HTML' }],
     sources: [{ source: original, url: 'https://example.test/app.js', text: '"/x"', base: ORIGIN }],
   }, { endpoints, params: [] });
   assert.deepEqual(plain(again.endpoints), [{ endpoint: `${ORIGIN}/x`, source: original, external: false }]);
+});
+
+const shown = (results, origin = ORIGIN) => results.map(({ endpoint, uncertain }) => endpoint.replace(origin, '') + (uncertain ? ' ?' : ''));
+const scriptPaths = text => shown(scan({ url: `${ORIGIN}/app/page`, scripts: { [`${ORIGIN}/a.js`]: text } }).endpoints).sort();
+
+test('addresses inside strings of code and JSON are found', () => {
+  assert.deepEqual(scriptPaths(String.raw`self.__next_f.push([1,"{\"href\":\"/internal/users?id=1\"}"])`), ['/internal/users?id=1']);
+  assert.deepEqual(scriptPaths(String.raw`"\u002Fapi\u002Fv2\x2Fme" "\\\"\/deep\/x\\\""`), ['/api/v2/me', '/deep/x']);
+  assert.deepEqual(scriptPaths('x="&quot;/one&quot; &#x27;/two&#x27; &#34;/three&#34;"'), ['/one', '/three', '/two']);
+  assert.deepEqual(scriptPaths(`atob("${btoa('/api/hidden/x')}") "${btoa('{"api":"/secret/cfg"}')}" "${btoa('https://b.test/x')}"`),
+    ['/api/hidden/x', '/secret/cfg', 'https://b.test/x']);
+  assert.deepEqual(scriptPaths('"/login?next=%2Fadmin%2Fhome&u=https%3A%2F%2Fsso.test%2Fx"'),
+    ['/admin/home', '/login?next=%2Fadmin%2Fhome&u=https%3A%2F%2Fsso.test%2Fx', 'https://sso.test/x']);
+});
+
+test('templates that start with a variable keep the known part, marked as uncertain', () => {
+  assert.deepEqual(scriptPaths('`${base}/datasets/${id}/runs` `${e}://${host}/sso/y` `${a}${b}files/tus` "{host}/v4/{id}" "%s/users"'),
+    ['/app/files/tus ?', '/datasets/${id}/runs ?', '/users ?', '/v4/{id} ?', 'https://${host}/sso/y ?']);
+  assert.deepEqual(scriptPaths('`${n}/${t}` `${w}/2` `${x}image/png` `${a}px`'), []);
+  // Spaces, quotes, and nested templates inside an expression do not end the address.
+  assert.deepEqual(scriptPaths('`/users/${ id }/x` `/a${b ? "/one" : `/two/${c}`}/z`'), ['/a${b?/one:/two/$c}/z', '/one', '/two/${c}', '/users/${id}/x']);
+});
+
+test('relative addresses are found by how they are used', () => {
+  assert.deepEqual(scriptPaths('fetch("server/setup");axios.post(`users/invite`,{});x.open("POST","save");t.get<User[]>("teams/x");get(base+"files/list")'),
+    ['/app/files/list ?', '/app/save ?', '/app/server/setup ?', '/app/teams/x ?', '/app/users/invite ?']);
+  assert.deepEqual(scriptPaths('{url:"account/edit",path:"roles/:id"};"search?q="+x;"login.php";"locales/en.json";"../api/up";"api/v1/x"'),
+    ['/api/up ?', '/app/account/edit ?', '/app/api/v1/x ?', '/app/locales/en.json ?', '/app/login.php ?', '/app/roles/:id ?', '/app/search?q= ?']);
+  // Module names, media types, and keys are not addresses.
+  assert.deepEqual(scriptPaths('from"./utils";require("./x/y");a.get("application/json");type="image/png";{"./af":1};"MM/DD/YYYY";"lodash/fp";m.get("name");url:"mailto:a/b"'), []);
+});
+
+test('links in the page resolve like a browser would', () => {
+  const html = '<a href="edit.php?id=3"><a href="about"><form action="login"><a href="?tab=2"><a href="../up/one"><a href="mailto:a@b.c"><a href="#x">' +
+    '<div data-api-url="svc/list"><meta http-equiv="refresh" content="0;url=next/step">';
+  assert.deepEqual(shown(scan({ url: `${ORIGIN}/app/page?x=1`, html }).endpoints).sort(),
+    ['/app/about', '/app/edit.php?id=3', '/app/login', '/app/next/step', '/app/page?tab=2', '/app/svc/list', '/up/one']);
+});
+
+test('other ways of writing an address are found', () => {
+  assert.deepEqual(scriptPaths(`"GET /admin/users/{id}" "DELETE /v1/x HTTP/1.1" "wss://live.test/socket" "/odata/Users('1')/Name" "/[slug]/edit" "/(auth)/login" "/users/<int:id>/x" "/przykład"`),
+    ["/(auth)/login", '/[slug]/edit', '/admin/users/{id}', "/odata/Users('1')/Name", '/przykład', '/users/<int:id>/x', '/v1/x', 'wss://live.test/socket']);
+  assert.deepEqual(scriptPaths('// TODO drop https://staging.test/api/x. (see /api/internal/debug) and /admin/panel, please\n/*! https://lib.test/license*/'),
+    ['/admin/panel', '/api/internal/debug', 'https://lib.test/license', 'https://staging.test/api/x']);
+  // Regular expressions and joined strings do not run on into the code behind them.
+  assert.deepEqual(scriptPaths(String.raw`/^https:\/\/x/.test(e)&&b;'/q?a='+e+'&b='+f;"/(ss)/g";"/[a-z]*";/\/api\/x/.test(y)`), ['/q?a=']);
+});
+
+test('routes behind a hash are found', () => {
+  assert.deepEqual(scriptPaths('"#/admin/users" "#!/old/:id" `${base}#/portal/${x}/y` "/app#/in" "#section" "#fff"'),
+    ['/app#/in', '/app/page#!/old/:id ?', '/app/page#/admin/users ?', '/app/page#/portal/${x}/y ?']);
+});
+
+test('links to documentation in running text are skipped, unless that site is being scanned', () => {
+  const text = '/* See https://developer.mozilla.org/docs/x and https://wiki.example.test/y */ "https://developer.mozilla.org/quoted"';
+  assert.deepEqual(scriptPaths(text), ['https://developer.mozilla.org/quoted', 'https://wiki.example.test/y']);
+  const site = 'https://developer.mozilla.org';
+  assert.deepEqual(scan({ url: `${site}/`, scripts: { [`${site}/a.js`]: '// https://developer.mozilla.org/docs/x' } }).endpoints.map(({ endpoint }) => endpoint), [`${site}/docs/x`]);
+});
+
+test('parameters are found where code adds them', () => {
+  const { params } = scan({ url: ORIGIN, scripts: { [`${ORIGIN}/a.js`]: 'u="&page="+n+`&sort=${s}&dir=${d}`;f.append("file",a);new URLSearchParams(location.search).get("next");' +
+    'url.searchParams.set("tab",1);get(u,{params:{limit:1,offset:e}});new URLSearchParams({grant_type:"x",scope})' } });
+  assert.deepEqual(params.map(({ param }) => param).sort(), ['dir', 'file', 'grant_type', 'limit', 'next', 'offset', 'page', 'scope', 'sort', 'tab']);
+});
+
+test('requests, removed scripts, and web components are read from the page', () => {
+  const page = {
+    url: `${ORIGIN}/`, html: '<x-login></x-login>', shadow: { html: '<form action="/shadow/login?via=x"></form>', fields: [{ name: 'otp' }] },
+    entries: [['fetch', `${ORIGIN}/api/built/42?token_type=a`], ['xmlhttprequest', 'https://api.other.test/v1'], ['script', `${ORIGIN}/removed.js`],
+      ['img', `${ORIGIN}/i.png`], ['other', `${ORIGIN}/favicon.ico`], ['fetch', `${ORIGIN}/chunk.js`], ['fetch', `${ORIGIN}/chunk.js.map`], ['fetch', 'blob:https://x/1']],
+  };
+  assert.deepEqual(plain(readPage(page).scripts), [`${ORIGIN}/removed.js`]);
+  const { endpoints, params } = scan(page);
+  assert.deepEqual(endpoints, [
+    { endpoint: `${ORIGIN}/shadow/login?via=x`, source: 'HTML', external: false },
+    { endpoint: `${ORIGIN}/api/built/42?token_type=a`, source: 'Requested by the page', external: false },
+    { endpoint: 'https://api.other.test/v1', source: 'Requested by the page', external: true },
+  ]);
+  assert.deepEqual(params.map(({ param }) => param), ['via', 'otp', 'token_type']);
+});
+
+test('address scanning stays fast on hostile input', () => {
+  const start = performance.now();
+  for (const piece of ['"/', '`${', '`${a}/', '"{a}', 'fetch("a', '.get<', 'url:a+', '"a?b=', '"a.php?', 'https://a', ' /admin/a', '"&a=', 'params:{a,', '"/a=%2F', ' href="a', '"(\'']) {
+    scan({ url: ORIGIN, html: piece.repeat(200000 / piece.length) });
+  }
+  assert.ok(performance.now() - start < 5000);
 });
