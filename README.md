@@ -10,13 +10,16 @@ Plainview is a Firefox extension for reviewing endpoints, secret-like strings, a
 
 - Scans the active HTTP or HTTPS page when you press **Scan Page**.
 - Displays endpoints, secret-like matches, and parameters in the popup, with the file each one was found in.
-- Reads code that is easy to miss: embedded frames, scripts the page only loads later, and the original files inside source maps.
-- Marks a path as **Host uncertain** when another site's script names it without a host, because that script may send it somewhere else.
+- Reads code that is easy to miss: embedded frames, web components, scripts the page only loads later, and the original files inside source maps.
+- Lists requests the page has already made, including addresses its code puts together from pieces.
+- Finds addresses and keys inside escaped JSON, templates such as `${base}/users/${id}`, comments, and Base64 text.
+- Recognizes about 130 formats of keys and tokens. Other values are listed as **Possible secret (from its name)** when their name suggests a secret and they look random.
+- Marks an address as **Address uncertain** when its host or the start of its path is a guess: another site's script names a path without a host, or code adds something in front of it.
 - Can hide results from other sites' files. Copying, exporting, and opening URLs then leave them out too.
 - Keeps results in Firefox's local extension storage by **hostname**, so pages on the same host share results. Use **Clear** to remove the current host's data.
 - Lets you copy results or export CSV and XLSX files. Exports can contain full secret-like strings; handle them accordingly.
 
-Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The current scanner can miss data. It waits up to eight seconds for a page's scripts, and it reads scripts hosted on other sites only if you allow that. The popup tells you how many files and embedded frames it could not read.
+Results are pattern matches, not proof that a credential is valid or an endpoint is accessible. The scanner can still miss data, such as addresses built from separate variables, scripts that removed themselves before the scan, and encrypted or compressed text. Links to well-known documentation sites are left out when they appear in comments. It waits up to eight seconds for a page's scripts, and it reads scripts hosted on other sites only if you allow that. The popup tells you how many files and embedded frames it could not read.
 
 Files count as the site's own when they share its registered domain, such as `static.example.com` for `www.example.com`. A site's own code can also live on a separate content delivery domain, so check the hidden results before you rule anything out.
 
@@ -33,7 +36,9 @@ Temporary add-ons are removed when Firefox restarts. Firefox also restricts exte
 
 ## Privacy and scope
 
-Plainview stores scan results locally in the browser until you clear them or remove the extension's data. It does not upload scan results to a Plainview service. A scan reads the active page and its embedded frames, then fetches their scripts. It also fetches later-loaded scripts and source maps that this code names, which the page itself may not have requested, so a scan can appear in a site's logs. Each scan requests at most 200 later-loaded scripts and 200 source maps, only from sites the page already loads code from, and it does not guess addresses. If more are waiting, **Read more files** requests the next batch; Plainview never does that by itself. When you allow access to other sites, the popup fetches those scripts without cookies or a referrer. Review or export only material you are authorized to handle.
+Plainview collects nothing, and results stay in your browser until you copy or export them. See [PRIVACY.md](PRIVACY.md) for details.
+
+A scan reads the active page and its embedded frames, then fetches their scripts. It also fetches later-loaded scripts and source maps that this code names, which the page itself may not have requested, so a scan can appear in a site's logs. Each scan requests at most 200 later-loaded scripts and 200 source maps, only from sites the page already loads code from, and it does not guess addresses. If more are waiting, **Read more files** requests the next batch; Plainview never does that by itself. When you allow access to other sites, the popup fetches those scripts without cookies or a referrer. Review or export only material you are authorized to handle.
 
 ### Permissions
 

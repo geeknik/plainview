@@ -34,7 +34,12 @@ async function fetchTexts(urls, { timeMs, bytes, credentials, codeOnly }) {
     let used = 0;
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
+      if (done) {
+        text += decoder.decode();
+        // A server can name the source map in a header instead of in the file.
+        const map = response.headers.get('sourcemap') || response.headers.get('x-sourcemap');
+        return map && !/\s/.test(map) && !text.includes('sourceMappingURL=') ? `${text}\n//# sourceMappingURL=${map}` : text;
+      }
       used += value.length;
       left -= value.length;
       if (left < 0) {
@@ -102,9 +107,10 @@ async function loadSources(tab, onProgress) {
   const readHiddenCode = createHiddenCodeReader({ pages, scripts, known: bases.keys(), readFiles });
 
   async function readBatch(known, onProgress) {
-    const { originals, found, ...counts } = await readHiddenCode(onProgress);
+    const { originals, found, files, ...counts } = await readHiddenCode(onProgress);
     return {
-      documents,
+      // Files that Plainview read in an earlier scan are listed by the browser as requests of the page.
+      documents: documents.map(document => ({ ...document, requests: (document.requests || []).filter(url => !files.has(url)) })),
       // Originals come first so that a result names the readable file rather than its bundle.
       sources: [...known.pages, ...originals, ...[...known.scripts, ...found].map(({ url, text, base }) => ({ source: url, url, text, base }))],
       unreadScripts,
@@ -238,6 +244,6 @@ function createHiddenCodeReader({ pages, scripts, known, readFiles }) {
         originals.push({ source: `${file.name} (original source in ${name})`, url: script.url, text: file.text, base: script.base });
       }
     }
-    return { originals, found, unreadFiles, skippedScripts: waitingScripts.size, skippedMaps: waitingMaps.size };
+    return { originals, found, files: seen, unreadFiles, skippedScripts: waitingScripts.size, skippedMaps: waitingMaps.size };
   };
 }
